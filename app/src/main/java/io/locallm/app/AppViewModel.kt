@@ -1,10 +1,17 @@
 package io.locallm.app
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.locallm.app.chat.ChatMsg
+import io.locallm.app.chat.ChatSession
+import io.locallm.app.chat.ChatStore
 import io.locallm.app.engine.ChatClient
+import io.locallm.app.engine.ChatTurn
 import io.locallm.app.engine.GgufMeta
 import io.locallm.app.engine.ModelInfo
 import io.locallm.app.engine.ModelStore
@@ -18,11 +25,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-
-    data class ChatMsg(val role: String, val content: String, val streaming: Boolean = false)
 
     data class DeviceInfo(
         val cores: Int = 0,
@@ -45,6 +52,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _chat = MutableStateFlow<List<ChatMsg>>(emptyList())
     val chat: StateFlow<List<ChatMsg>> = _chat.asStateFlow()
 
+    private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
+    val sessions: StateFlow<List<ChatSession>> = _sessions.asStateFlow()
+
+    private val _currentId = MutableStateFlow<String?>(null)
+    val currentId: StateFlow<String?> = _currentId.asStateFlow()
+
     private val _busyChat = MutableStateFlow(false)
     val busyChat: StateFlow<Boolean> = _busyChat.asStateFlow()
 
@@ -62,6 +75,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshDevice()
         refreshModels()
         _active.value = ModelStore.active()
+
+        val saved = ChatStore.load()
+        _sessions.value = saved
+        val first = saved.maxByOrNull { it.updatedAt }
+        if (first != null) {
+            _currentId.value = first.id
+            _chat.value = first.messages
+        } else {
+            newSession()
+        }
     }
 
     fun refreshDevice() {
@@ -112,19 +135,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun downloadModel(url: String) {
+    fun downloadModel(url: String, mmprojUrl: String? = null) {
         if (url.isBlank()) return
         viewModelScope.launch {
             try {
                 _download.value = "下载中…"
-                val f = withContext(Dispatchers.IO) {
-                    ModelStore.download(url) { got, total ->
-                        _download.value = if (total > 0) {
-                            "下载中 ${got * 100 / total}%  (${got / 1024 / 1024}/${total / 1024 / 1024} MB)"
-                        } else {
-                            "下载中 ${got / 1024 / 1024} MB"
-                        }
+                val progress: (Long, Long) -> Unit = { got, total ->
+                    _download.value = if (total > 0) {
+                        "下载中 ${got * 100 / total}%  (${got / 1024 / 1024}/${total / 1024 / 1024} MB)"
+                    } else {
+                        "下载中 ${got / 1024 / 1024} MB"
                     }
+                }
+                val f = withContext(Dispatchers.IO) { ModelStore.download(url, progress) }
+                if (mmprojUrl != null) {
+                    _download.value = "下载视觉投影文件…"
+                    val mp = withContext(Dispatchers.IO) { ModelStore.download(mmprojUrl, progress) }
+                    ModelStore.setMmproj(f, mp)
                 }
                 toast("已下载 ${f.name}")
                 refreshModels()
@@ -162,7 +189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         EngineService.start(getApplication())
-        ServerManager.start(model)
+        ServerManager.start(model, mmproj = ModelStore.mmprojFor(model))
     }
 
     fun stopServer() {
@@ -174,7 +201,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (server.value.running) return true
         val model = _active.value ?: return false
         EngineService.start(getApplication())
-        ServerManager.start(model)
+        ServerManager.start(model, mmproj = ModelStore.mmprojFor(model))
         var waited = 0
         while (waited < 180_000) {
             when (server.value.phase) {
@@ -193,8 +220,88 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var chatJob: kotlinx.coroutines.Job? = null
 
-    fun send(text: String) {
-        if (text.isBlank() || _busyChat.value) return
+    // ---------------- 会话管理 ----------------
+
+    fun newSession() {
+        if (_busyChat.value) stopGenerating()
+        val s = ChatSession(UUID.randomUUID().toString(), "新会话", System.currentTimeMillis(), emptyList())
+        _sessions.update { listOf(s) + it }
+        _currentId.value = s.id
+        _chat.value = emptyList()
+        ChatStore.save(_sessions.value)
+    }
+
+    fun selectSession(id: String) {
+        if (_busyChat.value) stopGenerating()
+        val s = _sessions.value.firstOrNull { it.id == id } ?: return
+        persistCurrent()
+        _currentId.value = s.id
+        _chat.value = s.messages
+    }
+
+    fun clearSession() {
+        if (_busyChat.value) stopGenerating()
+        _chat.value = emptyList()
+        persistCurrent(title = "新会话")
+        toast("已清空当前会话")
+    }
+
+    fun deleteSession(id: String) {
+        _sessions.update { list -> list.filterNot { it.id == id } }
+        if (_currentId.value == id) {
+            val next = _sessions.value.firstOrNull()
+            if (next != null) {
+                _currentId.value = next.id
+                _chat.value = next.messages
+            } else {
+                newSession()
+                return
+            }
+        }
+        ChatStore.save(_sessions.value)
+    }
+
+    private fun persistCurrent(title: String? = null) {
+        val id = _currentId.value ?: return
+        val msgs = _chat.value
+        val auto = title
+            ?: msgs.firstOrNull { it.role == "user" }?.content?.trim()?.take(20)?.ifBlank { null }
+            ?: "新会话"
+        _sessions.update { list ->
+            val updated = ChatSession(id, auto, System.currentTimeMillis(), msgs)
+            if (list.any { it.id == id }) list.map { if (it.id == id) updated else it }
+            else listOf(updated) + list
+        }
+        ChatStore.save(_sessions.value)
+    }
+
+    private fun append(m: ChatMsg) {
+        _chat.update { it + m }
+    }
+
+    private fun updateLast(content: String, reasoning: String) {
+        _chat.update { list ->
+            list.mapIndexed { i, m ->
+                if (i == list.lastIndex) m.copy(content = content, reasoning = reasoning) else m
+            }
+        }
+    }
+
+    private fun finishLast(content: String, reasoning: String = "") {
+        _chat.update { list ->
+            list.mapIndexed { i, m ->
+                if (i == list.lastIndex) m.copy(content = content, reasoning = reasoning, streaming = false) else m
+            }
+        }
+        persistCurrent()
+    }
+
+    // ---------------- 发送 ----------------
+
+    fun send(text: String, imageUri: Uri? = null) {
+        if (text.isBlank() && imageUri == null) return
+        if (_busyChat.value) return
+        val imageB64 = imageUri?.let { encodeImage(it) }
         chatJob = viewModelScope.launch {
             _busyChat.value = true
             try {
@@ -202,28 +309,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     toast("本地服务未就绪，请到“服务”页查看日志")
                     return@launch
                 }
-                _chat.update { it + ChatMsg("user", text) }
-                _chat.update { it + ChatMsg("assistant", "", true) }
+                append(ChatMsg("user", text.ifBlank { "请描述这张图片" }, imageUri = imageUri?.toString()))
+                append(ChatMsg("assistant", "", streaming = true))
 
-                val history = _chat.value.dropLast(1).takeLast(12).map { it.role to it.content }
-                val messages = listOf("system" to SYSTEM_PROMPT) + history
-                val sb = StringBuilder()
-
-                withContext(Dispatchers.IO) {
-                    ChatClient.chat(ServerManager.baseUrl, messages, onDelta = { d ->
-                        sb.append(d)
-                        val snapshot = sb.toString()
-                        _chat.update { list ->
-                            list.mapIndexed { i, m ->
-                                if (i == list.lastIndex) m.copy(content = snapshot) else m
-                            }
-                        }
-                    })
+                val history = _chat.value.dropLast(1).takeLast(10)
+                val turns = ArrayList<ChatTurn>()
+                turns.add(ChatTurn("system", SYSTEM_PROMPT))
+                history.forEachIndexed { i, m ->
+                    val carryImage = i == history.lastIndex && m.role == "user"
+                    turns.add(ChatTurn(m.role, m.content, if (carryImage) imageB64 else null))
                 }
-                val answer = sb.toString().trim()
-                finishLast(if (answer.isEmpty()) "（模型没有返回内容，试试换个模型或到“服务”页看日志）" else answer)
+
+                val textBuf = StringBuilder()
+                val reasonBuf = StringBuilder()
+                withContext(Dispatchers.IO) {
+                    ChatClient.chat(
+                        ServerManager.baseUrl,
+                        turns,
+                        onReasoning = { r ->
+                            reasonBuf.append(r)
+                            updateLast(textBuf.toString(), reasonBuf.toString())
+                        },
+                        onText = { t ->
+                            textBuf.append(t)
+                            updateLast(textBuf.toString(), reasonBuf.toString())
+                        },
+                    )
+                }
+                val answer = textBuf.toString().trim()
+                when {
+                    answer.isNotEmpty() -> finishLast(answer, reasonBuf.toString())
+                    reasonBuf.isNotEmpty() -> finishLast(reasonBuf.toString(), reasonBuf.toString())
+                    else -> finishLast("（模型没有返回内容，试试换个模型或到“服务”页看日志）")
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                finishLast("（已停止生成）")
+                finishLast(_chat.value.lastOrNull()?.content?.ifBlank { "（已停止生成）" } ?: "（已停止生成）")
                 throw e
             } catch (e: Exception) {
                 finishLast("⚠️ 推理失败：${e.message ?: e.javaClass.simpleName}")
@@ -245,16 +365,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun finishLast(content: String) {
-        _chat.update { list ->
-            list.mapIndexed { i, m ->
-                if (i == list.lastIndex) m.copy(content = content, streaming = false) else m
-            }
+    private fun encodeImage(uri: Uri): String? {
+        return try {
+            val cr = getApplication<Application>().contentResolver
+            val src = cr.openInputStream(uri).use { BitmapFactory.decodeStream(it) }
+                ?: run { toast("图片读取失败"); return null }
+            val max = 896
+            val scale = minOf(1f, max.toFloat() / maxOf(src.width, src.height))
+            val bmp: Bitmap = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    src,
+                    (src.width * scale).toInt().coerceAtLeast(1),
+                    (src.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else src
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } catch (e: Exception) {
+            toast("图片处理失败：${e.message}")
+            null
         }
-    }
-
-    fun clearChat() {
-        _chat.value = emptyList()
     }
 
     // ---------------- 训练 ----------------

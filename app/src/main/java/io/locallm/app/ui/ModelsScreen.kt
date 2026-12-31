@@ -54,6 +54,7 @@ private enum class Cat(val label: String) {
     LIGHT("轻量"),
     MAIN("主力"),
     LARGE("更大"),
+    VISION("视觉"),
     SPECIAL("代码/推理"),
 }
 
@@ -72,15 +73,17 @@ private data class CatalogItem(
     val sizeMb: Int,
     val cat: Cat,
     val train: Train,
+    val mmproj: String? = null,
 ) {
     val url: String get() = "https://hf-mirror.com/$repo/resolve/main/$file"
+    val mmprojUrl: String? get() = mmproj?.let { "https://hf-mirror.com/$repo/resolve/main/$it" }
     val sizeLabel: String get() = if (sizeMb >= 1024) String.format("%.2f GB", sizeMb / 1024.0) else "$sizeMb MB"
 }
 
 private fun it(
     name: String, repo: String, file: String, params: String, quant: String,
-    sizeMb: Int, cat: Cat, train: Train = Train.NONE,
-) = CatalogItem(name, repo, file, params, quant, sizeMb, cat, train)
+    sizeMb: Int, cat: Cat, train: Train = Train.NONE, mmproj: String? = null,
+) = CatalogItem(name, repo, file, params, quant, sizeMb, cat, train, mmproj)
 
 private val CATALOG = listOf(
     it("SmolLM2-135M", "bartowski/SmolLM2-135M-Instruct-GGUF", "SmolLM2-135M-Instruct-Q4_K_M.gguf", "135M", "Q4_K_M", 101, Cat.LIGHT),
@@ -99,6 +102,11 @@ private val CATALOG = listOf(
     it("Qwen2.5-3B", "Qwen/Qwen2.5-3B-Instruct-GGUF", "qwen2.5-3b-instruct-q4_k_m.gguf", "3B", "Q4_K_M", 2007, Cat.LARGE),
     it("Qwen2.5-Coder-1.5B", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", "1.5B", "Q4_K_M", 1066, Cat.SPECIAL),
     it("DeepSeek-R1-1.5B", "bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF", "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf", "1.5B", "Q4_K_M", 1066, Cat.SPECIAL),
+
+    // 视觉（多模态，需要 mmproj）
+    it("SmolVLM-256M", "ggml-org/SmolVLM-256M-Instruct-GGUF", "SmolVLM-256M-Instruct-Q8_0.gguf", "256M", "Q8_0", 167, Cat.VISION, mmproj = "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf"),
+    it("SmolVLM-500M", "ggml-org/SmolVLM-500M-Instruct-GGUF", "SmolVLM-500M-Instruct-Q8_0.gguf", "500M", "Q8_0", 417, Cat.VISION, mmproj = "mmproj-SmolVLM-500M-Instruct-Q8_0.gguf"),
+    it("SmolVLM2-2.2B", "ggml-org/SmolVLM2-2.2B-Instruct-GGUF", "SmolVLM2-2.2B-Instruct-Q4_K_M.gguf", "2.2B", "Q4_K_M", 1061, Cat.VISION, mmproj = "mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf"),
 )
 
 @Composable
@@ -205,7 +213,7 @@ fun ModelsScreen(vm: AppViewModel) {
                 entry = entry,
                 downloaded = models.firstOrNull { it.name == entry.file },
                 busy = download != null,
-                onDownload = { vm.downloadModel(entry.url) },
+                onDownload = { vm.downloadModel(entry.url, entry.mmprojUrl) },
                 onUse = { vm.useModel(it.file) },
             )
         }
@@ -301,6 +309,20 @@ private fun CatalogRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.name, style = MaterialTheme.typography.bodyMedium)
+                if (entry.mmproj != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "视觉",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier
+                            .background(
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                RoundedCornerShape(50),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
                 if (entry.train.label != null) {
                     Spacer(Modifier.width(6.dp))
                     Text(

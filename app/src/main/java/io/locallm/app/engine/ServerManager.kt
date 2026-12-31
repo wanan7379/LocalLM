@@ -42,22 +42,23 @@ object ServerManager {
 
     val baseUrl: String get() = "http://127.0.0.1:${_state.value.port}/v1"
 
-    fun start(model: File, ctxSize: Int = 2048, threads: Int = defaultThreads()) {
+    fun start(model: File, ctxSize: Int = 2048, threads: Int = defaultThreads(), mmproj: File? = null) {
         if (_state.value.phase == Phase.STARTING || _state.value.phase == Phase.RUNNING) return
         val port = 8080
         _log.value = ""
         _state.value = State(Phase.STARTING, port, model.name, "模型加载中…")
 
-        val args = listOf(
-            "-m", model.absolutePath,
-            "--host", "127.0.0.1",
-            "--port", port.toString(),
-            "-c", ctxSize.toString(),
-            "-t", threads.toString(),
-            "-ngl", "0",
-            "--jinja",
-            "--no-warmup",
-        )
+        val args = buildList {
+            add("-m"); add(model.absolutePath)
+            mmproj?.let { add("--mmproj"); add(it.absolutePath) }
+            add("--host"); add("127.0.0.1")
+            add("--port"); add(port.toString())
+            add("-c"); add(ctxSize.toString())
+            add("-t"); add(threads.toString())
+            add("-ngl"); add("0")
+            add("--jinja")
+            add("--no-warmup")
+        }
         val logFile = File(App.ctx.filesDir, "logs/server.log")
 
         runner.start(NativeBin.server(), args, logFile, onLine = { line ->

@@ -9,12 +9,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** OpenAI 兼容的本地客户端（/v1/chat/completions，流式） */
+data class ChatTurn(
+    val role: String,
+    val text: String,
+    val imageBase64: String? = null,
+)
+
+/** OpenAI 兼容的本地客户端（/v1/chat/completions，流式 + 视觉输入） */
 object ChatClient {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
         .callTimeout(10, TimeUnit.MINUTES)
         .build()
 
@@ -23,27 +29,36 @@ object ChatClient {
     @Volatile
     private var current: Call? = null
 
-    /** 中断进行中的生成 */
     fun cancel() {
         current?.cancel()
         current = null
     }
 
-    /**
-     * @param messages role 到 content 的列表
-     * @param onDelta 每个增量片段回调（含思维链与正文）
-     */
     fun chat(
         baseUrl: String,
-        messages: List<Pair<String, String>>,
+        turns: List<ChatTurn>,
         temperature: Double = 0.7,
-        maxTokens: Int = 512,
-        onDelta: (String) -> Unit,
+        maxTokens: Int = 768,
+        onReasoning: (String) -> Unit,
+        onText: (String) -> Unit,
     ): String {
         val arr = JSONArray()
-        messages.forEach { (role, content) ->
-            arr.put(JSONObject().put("role", role).put("content", content))
+        turns.forEach { t ->
+            val o = JSONObject().put("role", t.role)
+            if (t.imageBase64 == null) {
+                o.put("content", t.text)
+            } else {
+                val parts = JSONArray()
+                parts.put(JSONObject().put("type", "text").put("text", t.text))
+                parts.put(
+                    JSONObject().put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,${t.imageBase64}")),
+                )
+                o.put("content", parts)
+            }
+            arr.put(o)
         }
+
         val body = JSONObject()
             .put("model", "local")
             .put("messages", arr)
@@ -59,7 +74,8 @@ object ChatClient {
 
         val call = http.newCall(req)
         current = call
-        val sb = StringBuilder()
+        val text = StringBuilder()
+        val reasoning = StringBuilder()
         try {
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -71,23 +87,19 @@ object ChatClient {
                     if (!line.startsWith("data:")) continue
                     val payload = line.removePrefix("data:").trim()
                     if (payload == "[DONE]") break
-                    val piece = deltaOf(payload) ?: continue
-                    if (piece.isEmpty()) continue
-                    sb.append(piece)
-                    onDelta(piece)
+                    val delta = deltaOf(payload) ?: continue
+                    delta.second?.let { if (it.isNotEmpty()) { text.append(it); onText(it) } }
+                    delta.first?.let { if (it.isNotEmpty()) { reasoning.append(it); onReasoning(it) } }
                 }
             }
         } finally {
             current = null
         }
-        return sb.toString()
+        return if (text.isNotEmpty()) text.toString() else reasoning.toString()
     }
 
-    /**
-     * 从一条 SSE 数据里取出增量文本。
-     * 兼容三种情况：普通 content、推理模型的 reasoning_content、以及服务端把 null 序列化成字面量。
-     */
-    private fun deltaOf(payload: String): String? {
+    /** @return (reasoning 增量, content 增量) */
+    private fun deltaOf(payload: String): Pair<String?, String?>? {
         val delta = try {
             JSONObject(payload).optJSONArray("choices")
                 ?.optJSONObject(0)
@@ -95,20 +107,12 @@ object ChatClient {
         } catch (_: Exception) {
             null
         } ?: return null
-
-        val reasoning = readText(delta, "reasoning_content")
-        val content = readText(delta, "content")
-        return when {
-            reasoning.isEmpty() && content.isEmpty() -> ""
-            reasoning.isEmpty() -> content
-            content.isEmpty() -> reasoning
-            else -> content
-        }
+        return read(delta, "reasoning_content") to read(delta, "content")
     }
 
-    private fun readText(obj: JSONObject, key: String): String {
-        if (!obj.has(key) || obj.isNull(key)) return ""
+    private fun read(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
         val v = obj.optString(key, "")
-        return if (v == "null") "" else v
+        return if (v == "null") null else v
     }
 }

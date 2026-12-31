@@ -48,6 +48,17 @@ object ModelStore {
         App.ctx.getSharedPreferences(PREF, 0).edit().putString(KEY_ACTIVE, file.absolutePath).apply()
     }
 
+    /** 视觉模型对应的 mmproj 文件 */
+    fun setMmproj(model: File, mmproj: File) {
+        App.ctx.getSharedPreferences(PREF, 0).edit()
+            .putString("mmproj:${model.name}", mmproj.absolutePath).apply()
+    }
+
+    fun mmprojFor(model: File): File? {
+        val p = App.ctx.getSharedPreferences(PREF, 0).getString("mmproj:${model.name}", null) ?: return null
+        return File(p).takeIf { it.exists() }
+    }
+
     fun delete(file: File) {
         if (activePath() == file.absolutePath) {
             App.ctx.getSharedPreferences(PREF, 0).edit().remove(KEY_ACTIVE).apply()

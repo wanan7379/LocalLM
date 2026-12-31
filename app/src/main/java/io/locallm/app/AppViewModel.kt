@@ -16,6 +16,8 @@ import io.locallm.app.engine.GgufMeta
 import io.locallm.app.engine.ModelInfo
 import io.locallm.app.engine.ModelStore
 import io.locallm.app.engine.ServerManager
+import io.locallm.app.media.AudioDecoder
+import io.locallm.app.media.VideoFrames
 import io.locallm.app.train.TrainManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -298,10 +300,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 发送 ----------------
 
-    fun send(text: String, imageUri: Uri? = null) {
-        if (text.isBlank() && imageUri == null) return
+    fun send(
+        text: String,
+        imageUris: List<Uri> = emptyList(),
+        videoUri: Uri? = null,
+        audioFile: File? = null,
+    ) {
+        val hasAttachment = imageUris.isNotEmpty() || videoUri != null || audioFile != null
+        if (text.isBlank() && !hasAttachment) return
         if (_busyChat.value) return
-        val imageB64 = imageUri?.let { encodeImage(it) }
         chatJob = viewModelScope.launch {
             _busyChat.value = true
             try {
@@ -309,15 +316,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     toast("本地服务未就绪，请到“服务”页查看日志")
                     return@launch
                 }
-                append(ChatMsg("user", text.ifBlank { "请描述这张图片" }, imageUri = imageUri?.toString()))
+
+                val images = withContext(Dispatchers.IO) {
+                    val list = ArrayList<String>()
+                    imageUris.forEach { u -> encodeImage(u)?.let { list.add(it) } }
+                    videoUri?.let { v ->
+                        VideoFrames.extract(getApplication(), v).forEach { list.add(VideoFrames.toBase64(it)) }
+                    }
+                    list
+                }
+                val wavBytes = audioFile?.let { withContext(Dispatchers.IO) { it.readBytes() } }
+
+                val shownText = text.ifBlank {
+                    when {
+                        videoUri != null -> "（视频）"
+                        audioFile != null -> "（语音）"
+                        else -> "请描述这些内容"
+                    }
+                }
+                append(
+                    ChatMsg(
+                        "user",
+                        shownText,
+                        images = imageUris.map { it.toString() },
+                        audioUri = audioFile?.absolutePath,
+                    ),
+                )
                 append(ChatMsg("assistant", "", streaming = true))
 
                 val history = _chat.value.dropLast(1).takeLast(10)
                 val turns = ArrayList<ChatTurn>()
                 turns.add(ChatTurn("system", SYSTEM_PROMPT))
                 history.forEachIndexed { i, m ->
-                    val carryImage = i == history.lastIndex && m.role == "user"
-                    turns.add(ChatTurn(m.role, m.content, if (carryImage) imageB64 else null))
+                    val isLast = i == history.lastIndex
+                    turns.add(
+                        ChatTurn(
+                            m.role,
+                            m.content,
+                            images = if (isLast) images else emptyList(),
+                            audioWav = if (isLast) wavBytes else null,
+                        ),
+                    )
                 }
 
                 val textBuf = StringBuilder()
@@ -362,6 +401,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _busyChat.value = false
         if (_chat.value.lastOrNull()?.streaming == true) {
             finishLast(_chat.value.last().content.ifBlank { "（已停止生成）" })
+        }
+    }
+
+    fun toastPublic(msg: String) = toast(msg)
+
+    /** 选择本地音频文件 → 解码为 16k 单声道 WAV */
+    fun prepareAudio(uri: Uri, onReady: (File) -> Unit) {
+        viewModelScope.launch {
+            val f = withContext(Dispatchers.IO) {
+                val out = File(getApplication<Application>().cacheDir, "picked_${System.currentTimeMillis()}.wav")
+                AudioDecoder.toWav(getApplication(), uri, out)
+            }
+            if (f == null) toast("无法解析该音频文件") else onReady(f)
+        }
+    }
+
+    private val _transcribing = MutableStateFlow(false)
+    val transcribing: StateFlow<Boolean> = _transcribing.asStateFlow()
+
+    /** 语音转写（需要当前模型支持音频输入，如 Voxtral） */
+    fun transcribe(file: File, onResult: (String) -> Unit) {
+        if (_busyChat.value || _transcribing.value) return
+        viewModelScope.launch {
+            _transcribing.value = true
+            try {
+                if (!ensureServer()) {
+                    toast("本地服务未就绪，请到“服务”页查看日志")
+                    return@launch
+                }
+                val text = withContext(Dispatchers.IO) {
+                    ChatClient.transcribe(ServerManager.baseUrl, file.readBytes())
+                }
+                if (text.isBlank()) toast("没有识别到内容") else onResult(text)
+            } catch (e: Exception) {
+                toast("转写失败：${e.message ?: "当前模型可能不支持音频"}")
+            } finally {
+                _transcribing.value = false
+            }
         }
     }
 

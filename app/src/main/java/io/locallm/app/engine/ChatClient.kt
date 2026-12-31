@@ -2,6 +2,7 @@ package io.locallm.app.engine
 
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -12,7 +13,8 @@ import java.util.concurrent.TimeUnit
 data class ChatTurn(
     val role: String,
     val text: String,
-    val imageBase64: String? = null,
+    val images: List<String> = emptyList(),
+    val audioWav: ByteArray? = null,
 )
 
 /** OpenAI 兼容的本地客户端（/v1/chat/completions，流式 + 视觉输入） */
@@ -45,15 +47,30 @@ object ChatClient {
         val arr = JSONArray()
         turns.forEach { t ->
             val o = JSONObject().put("role", t.role)
-            if (t.imageBase64 == null) {
+            if (t.images.isEmpty() && t.audioWav == null) {
                 o.put("content", t.text)
             } else {
                 val parts = JSONArray()
-                parts.put(JSONObject().put("type", "text").put("text", t.text))
-                parts.put(
-                    JSONObject().put("type", "image_url")
-                        .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,${t.imageBase64}")),
-                )
+                if (t.text.isNotBlank()) {
+                    parts.put(JSONObject().put("type", "text").put("text", t.text))
+                }
+                t.images.forEach { b64 ->
+                    parts.put(
+                        JSONObject().put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64")),
+                    )
+                }
+                t.audioWav?.let { wav ->
+                    parts.put(
+                        JSONObject().put("type", "input_audio")
+                            .put(
+                                "input_audio",
+                                JSONObject()
+                                    .put("data", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP))
+                                    .put("format", "wav"),
+                            ),
+                    )
+                }
                 o.put("content", parts)
             }
             arr.put(o)
@@ -96,6 +113,28 @@ object ChatClient {
             current = null
         }
         return if (text.isNotEmpty()) text.toString() else reasoning.toString()
+    }
+
+    /** 语音转写：POST /v1/audio/transcriptions（OpenAI 兼容 multipart） */
+    fun transcribe(baseUrl: String, wav: ByteArray): String {
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", "audio.wav", wav.toRequestBody("audio/wav".toMediaType()))
+            .addFormDataPart("model", "local")
+            .addFormDataPart("response_format", "json")
+            .build()
+        val req = Request.Builder().url("$baseUrl/audio/transcriptions").post(body).build()
+        val call = http.newCall(req)
+        current = call
+        try {
+            call.execute().use { resp ->
+                val raw = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${raw.take(200)}")
+                return JSONObject(raw).optString("text", "").trim()
+            }
+        } finally {
+            current = null
+        }
     }
 
     /** @return (reasoning 增量, content 增量) */

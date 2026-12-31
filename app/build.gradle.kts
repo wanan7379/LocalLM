@@ -26,8 +26,8 @@ android {
         applicationId = "io.locallm.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.5.0"
 
         ndk {
             // llama.cpp 原生二进制目前按 arm64 构建（覆盖绝大多数 Android 设备）

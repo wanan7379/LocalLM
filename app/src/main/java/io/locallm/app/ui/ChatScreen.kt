@@ -1,5 +1,7 @@
 package io.locallm.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -32,13 +34,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -51,7 +57,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,11 +73,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.locallm.app.AppViewModel
 import io.locallm.app.chat.ChatMsg
 import io.locallm.app.chat.ChatSession
 import io.locallm.app.engine.ServerManager
+import io.locallm.app.media.AudioCapture
+import kotlinx.coroutines.delay
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -86,14 +95,65 @@ fun ChatScreen(vm: AppViewModel) {
     val models by vm.models.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val currentId by vm.currentId.collectAsStateWithLifecycle()
+    val transcribing by vm.transcribing.collectAsStateWithLifecycle()
 
+    val ctx = LocalContext.current
     var input by remember { mutableStateOf("") }
     var showModels by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
-    var pendingImage by remember { mutableStateOf<Uri?>(null) }
+    var showAttach by remember { mutableStateOf(false) }
+    var images by remember { mutableStateOf(listOf<Uri>()) }
+    var video by remember { mutableStateOf<Uri?>(null) }
+    var audio by remember { mutableStateOf<File?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    var recSecs by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
 
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { pendingImage = it }
+    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        images = (images + (uris ?: emptyList())).take(4)
+    }
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u ->
+        u?.let { video = it }
+    }
+    val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u ->
+        u?.let { uri -> vm.prepareAudio(uri) { f -> audio = f } }
+    }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            recording = AudioCapture.start(ctx)
+            recSecs = 0
+        } else {
+            vm.toastPublic("需要录音权限才能使用语音")
+        }
+    }
+
+    val startRecord = {
+        val ok = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (ok) {
+            recording = AudioCapture.start(ctx)
+            recSecs = 0
+        } else {
+            micPerm.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    val stopRecord = {
+        recording = false
+        val f = AudioCapture.stop(ctx)
+        if (f != null) {
+            audio = f
+            vm.transcribe(f) { text -> input = if (input.isBlank()) text else input + text }
+        } else {
+            vm.toastPublic("录音失败，请重试")
+        }
+    }
+
+    LaunchedEffect(recording) {
+        while (recording) {
+            delay(200)
+            recSecs = ((System.currentTimeMillis() - AudioCapture.startedAt) / 1000).toInt()
+        }
+    }
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.content) {
         if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
@@ -175,7 +235,7 @@ fun ChatScreen(vm: AppViewModel) {
 
         if (messages.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                EmptyHint("💬", "开始一个新的对话", "模型完全跑在这台设备上，消息不会离开手机")
+                EmptyHint("💬", "开始一个新的对话", "支持图片、视频、语音；模型完全跑在这台设备上")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AssistChip(onClick = { vm.send("用三句话介绍一下你自己") }, label = { Text("介绍一下你自己") })
                     AssistChip(onClick = { vm.send("把刚才训练的资料总结成要点") }, label = { Text("总结训练资料") })
@@ -192,34 +252,63 @@ fun ChatScreen(vm: AppViewModel) {
             items(messages) { m -> Bubble(m) }
         }
 
-        pendingImage?.let { uri ->
+        if (images.isNotEmpty() || video != null || audio != null || transcribing) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Thumb(uri, 44)
-                Spacer(Modifier.width(8.dp))
-                Text("已附加图片", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                images.take(3).forEach { uri -> Thumb(uri, 44) }
+                if (images.size > 3) Text("+${images.size - 3}", style = MaterialTheme.typography.bodySmall)
+                if (video != null) {
+                    Chip("视频 · 4 帧") { video = null }
+                }
+                if (audio != null) {
+                    Chip(if (transcribing) "转写中…" else "语音") { audio = null }
+                }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { pendingImage = null }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "移除图片")
+                if (images.isNotEmpty() || video != null || audio != null) {
+                    IconButton(onClick = { images = emptyList(); video = null; audio = null }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "清除附件", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
 
         Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            IconButton(onClick = { pickImage.launch("image/*") }, enabled = !busy) {
-                Icon(Icons.Filled.Image, contentDescription = "添加图片", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box {
+                IconButton(onClick = { showAttach = true }, enabled = !busy && !recording) {
+                    Icon(Icons.Filled.AttachFile, contentDescription = "附件", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = showAttach, onDismissRequest = { showAttach = false }) {
+                    DropdownMenuItem(
+                        text = { Text("图片") },
+                        leadingIcon = { Icon(Icons.Filled.Image, null) },
+                        onClick = { showAttach = false; pickImages.launch("image/*") },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("视频（抽 4 帧）") },
+                        leadingIcon = { Icon(Icons.Filled.Movie, null) },
+                        onClick = { showAttach = false; pickVideo.launch("video/*") },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("音频文件") },
+                        leadingIcon = { Icon(Icons.Filled.VolumeUp, null) },
+                        onClick = { showAttach = false; pickAudio.launch("audio/*") },
+                    )
+                }
             }
+
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("输入消息…") },
+                placeholder = { Text(if (recording) "录音中 ${recSecs}s…" else "输入消息…") },
                 maxLines = 4,
+                enabled = !recording,
                 shape = RoundedCornerShape(20.dp),
                 colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -228,24 +317,57 @@ fun ChatScreen(vm: AppViewModel) {
                 ),
             )
             Spacer(Modifier.width(8.dp))
-            if (busy) {
-                FilledIconButton(onClick = { vm.stopGenerating() }, modifier = Modifier.size(52.dp)) {
+
+            when {
+                recording -> FilledIconButton(
+                    onClick = { stopRecord() },
+                    modifier = Modifier.size(52.dp),
+                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Icon(Icons.Filled.Stop, contentDescription = "结束录音")
+                }
+                busy -> FilledIconButton(onClick = { vm.stopGenerating() }, modifier = Modifier.size(52.dp)) {
                     Icon(Icons.Filled.Stop, contentDescription = "停止生成")
                 }
-            } else {
-                FilledIconButton(
+                input.isBlank() && images.isEmpty() && video == null && audio == null -> FilledIconButton(
+                    onClick = { startRecord() },
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Icon(Icons.Filled.Mic, contentDescription = "语音输入")
+                }
+                else -> FilledIconButton(
                     onClick = {
                         val t = input
-                        val img = pendingImage
+                        val imgs = images
+                        val v = video
+                        val a = audio
                         input = ""
-                        pendingImage = null
-                        vm.send(t, img)
+                        images = emptyList()
+                        video = null
+                        audio = null
+                        vm.send(t, imgs, v, a)
                     },
-                    enabled = input.isNotBlank() || pendingImage != null,
                     modifier = Modifier.size(52.dp),
                 ) {
                     Icon(Icons.Filled.ArrowUpward, contentDescription = "发送")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(text: String, onRemove: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 10.dp, end = 2.dp)) {
+            Text(text, style = MaterialTheme.typography.bodySmall)
+            IconButton(onClick = onRemove, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Filled.Delete, contentDescription = "移除", modifier = Modifier.size(14.dp))
             }
         }
     }
@@ -345,9 +467,19 @@ private fun Bubble(m: ChatMsg) {
             modifier = Modifier.fillMaxWidth(0.86f),
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                m.imageUri?.let { uri ->
-                    Thumb(Uri.parse(uri), 160)
+                if (m.images.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        m.images.take(4).forEach { Thumb(Uri.parse(it), 96) }
+                    }
                     Spacer(Modifier.height(8.dp))
+                }
+                if (m.audioUri != null) {
+                    Text(
+                        "🎤 语音消息",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
                 }
 
                 if (m.reasoning.isNotBlank()) {

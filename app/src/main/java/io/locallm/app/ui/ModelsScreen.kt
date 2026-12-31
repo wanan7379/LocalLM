@@ -55,6 +55,7 @@ private enum class Cat(val label: String) {
     MAIN("主力"),
     LARGE("更大"),
     VISION("视觉"),
+    AUDIO("音频"),
     SPECIAL("代码/推理"),
 }
 
@@ -107,6 +108,9 @@ private val CATALOG = listOf(
     it("SmolVLM-256M", "ggml-org/SmolVLM-256M-Instruct-GGUF", "SmolVLM-256M-Instruct-Q8_0.gguf", "256M", "Q8_0", 167, Cat.VISION, mmproj = "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf"),
     it("SmolVLM-500M", "ggml-org/SmolVLM-500M-Instruct-GGUF", "SmolVLM-500M-Instruct-Q8_0.gguf", "500M", "Q8_0", 417, Cat.VISION, mmproj = "mmproj-SmolVLM-500M-Instruct-Q8_0.gguf"),
     it("SmolVLM2-2.2B", "ggml-org/SmolVLM2-2.2B-Instruct-GGUF", "SmolVLM2-2.2B-Instruct-Q4_K_M.gguf", "2.2B", "Q4_K_M", 1061, Cat.VISION, mmproj = "mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf"),
+
+    // 音频（语音理解 + 转写，需要 ≥4GB 空闲内存）
+    it("Voxtral-Mini-3B", "ggml-org/Voxtral-Mini-3B-2507-GGUF", "Voxtral-Mini-3B-2507-Q4_K_M.gguf", "3B", "Q4_K_M", 2358, Cat.AUDIO, mmproj = "mmproj-Voxtral-Mini-3B-2507-Q8_0.gguf"),
 )
 
 @Composable
@@ -312,7 +316,7 @@ private fun CatalogRow(
                 if (entry.mmproj != null) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "视觉",
+                        if (entry.cat == Cat.AUDIO) "音频" else "视觉",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier

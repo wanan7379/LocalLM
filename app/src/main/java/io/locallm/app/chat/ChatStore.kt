@@ -9,7 +9,8 @@ data class ChatMsg(
     val role: String,
     val content: String,
     val reasoning: String = "",
-    val imageUri: String? = null,
+    val images: List<String> = emptyList(),
+    val audioUri: String? = null,
     val streaming: Boolean = false,
 )
 
@@ -45,12 +46,15 @@ object ChatStore {
         sessions.forEach { s ->
             val msgs = JSONArray()
             s.messages.forEach { m ->
+                val imgs = JSONArray()
+                m.images.forEach { imgs.put(it) }
                 msgs.put(
                     JSONObject()
                         .put("role", m.role)
                         .put("content", m.content)
                         .put("reasoning", m.reasoning)
-                        .put("imageUri", m.imageUri ?: JSONObject.NULL),
+                        .put("images", imgs)
+                        .put("audioUri", m.audioUri ?: JSONObject.NULL),
                 )
             }
             arr.put(
@@ -72,12 +76,19 @@ object ChatStore {
             val ma = o.optJSONArray("messages") ?: JSONArray()
             for (j in 0 until ma.length()) {
                 val m = ma.optJSONObject(j) ?: continue
+                val imgs = ArrayList<String>()
+                val ia = m.optJSONArray("images") ?: JSONArray()
+                for (k in 0 until ia.length()) imgs.add(ia.optString(k))
+                if (imgs.isEmpty() && !m.isNull("imageUri")) {
+                    m.optString("imageUri").ifBlank { null }?.let { imgs.add(it) }
+                }
                 msgs.add(
                     ChatMsg(
                         role = m.optString("role", "user"),
                         content = m.optString("content", ""),
                         reasoning = m.optString("reasoning", ""),
-                        imageUri = if (m.isNull("imageUri")) null else m.optString("imageUri").ifBlank { null },
+                        images = imgs,
+                        audioUri = if (m.isNull("audioUri")) null else m.optString("audioUri").ifBlank { null },
                     ),
                 )
             }

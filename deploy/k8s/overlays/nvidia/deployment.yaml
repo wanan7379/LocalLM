@@ -1,0 +1,78 @@
+# 可选：NVIDIA CUDA 版（需要 nvidia-device-plugin，集群能分配 nvidia.com/gpu）。
+# 与 CPU 版共用模型卷，二选一运行。用法见 docs/容器部署.md 或 deploy/scripts/k8s-deploy.sh --nvidia
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: locallm-nvidia
+  namespace: locallm
+  labels:
+    app.kubernetes.io/name: locallm-nvidia
+    app.kubernetes.io/component: gateway-nvidia
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: locallm-nvidia
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: locallm-nvidia
+    spec:
+      terminationGracePeriodSeconds: 30
+      # 只调度到带 NVIDIA 显卡的节点；节点没打标签就删掉这段
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      containers:
+        - name: locallm
+          image: locallm:0.9.3-cuda
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: LOCALLM_GPU
+              value: "1"
+          envFrom:
+            - configMapRef:
+                name: locallm-config
+            - secretRef:
+                name: locallm-secret
+                optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 1Gi
+            limits:
+              # 一张卡；显存不够时把模型换小，或把 ngl 调低
+              nvidia.com/gpu: 1
+              memory: 16Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: locallm-data

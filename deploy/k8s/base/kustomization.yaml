@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: locallm
+resources:
+  - namespace.yaml
+  - pvc.yaml
+  - configmap.yaml
+  - secret.yaml
+  - deployment.yaml
+  - service.yaml
+# 镜像标签写在各自 Deployment 里（CPU 是 <版本>，GPU/NVIDIA 是 <版本>-cuda），
+# 部署脚本用 `kubectl set image` 覆盖，避免动仓库里的清单。

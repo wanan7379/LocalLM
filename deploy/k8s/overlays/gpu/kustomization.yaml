@@ -1,12 +1,8 @@
-# GPU 覆盖层：在 CPU 版基础上追加 locallm-gpu Deployment。
-# 两者共用 locallm-data 卷，同一时间只应运行一个，部署前先把 CPU 版缩到 0：
-#   kubectl -n locallm scale deploy/locallm --replicas=0
+# GPU 覆盖层：在 base 之上追加 locallm-gpu Deployment（Vulkan，/dev/dri）。
+# 与 CPU 版共用 locallm-data 卷，同一时间只应运行一个，部署脚本会把 CPU 版缩到 0。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: locallm
 resources:
-  - ../..
-  - ../../deployment-gpu.yaml
-images:
-  - name: locallm
-    newTag: 0.9.3
+  - ../../base
+  - deployment.yaml

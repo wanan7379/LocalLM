@@ -1,0 +1,8 @@
+# NVIDIA 覆盖层：在 base 之上追加 locallm-nvidia Deployment（CUDA 镜像，nvidia.com/gpu）。
+# 与 CPU 版共用 locallm-data 卷，同一时间只应运行一个，部署脚本会把 CPU 版缩到 0。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: locallm
+resources:
+  - ../../base
+  - deployment.yaml

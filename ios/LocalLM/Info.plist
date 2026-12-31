@@ -29,6 +29,8 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>录一段语音，交给局域网里的 LocalLM 服务做转写</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>访问同一局域网里运行的 LocalLM 推理服务</string>
     <key>UILaunchScreen</key>

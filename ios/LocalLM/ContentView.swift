@@ -1,4 +1,7 @@
 import SwiftUI
+import AVFoundation
+import PhotosUI
+import UIKit
 
 struct ContentView: View {
     @State private var messages: [ChatMessage] = []
@@ -11,6 +14,11 @@ struct ContentView: View {
     @State private var models: [String] = []
     @State private var status = "未连接"
     @State private var showSettings = false
+    /// 待发送的图片（相册选图）与录音转写状态
+    @State private var pendingImage: Data?
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var recorder: AudioRecorder?
+    @State private var transcribing = false
 
     var body: some View {
         NavigationStack {
@@ -37,13 +45,53 @@ struct ContentView: View {
                     ProgressView().padding(.vertical, 6)
                 }
 
+                if let image = pendingImage, let ui = UIImage(data: image) {
+                    HStack(spacing: 8) {
+                        Image(uiImage: ui)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        Text("图片会随下一条消息发出")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            pendingImage = nil
+                        } label: { Image(systemName: "xmark.circle.fill") }
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                }
+
                 HStack(spacing: 8) {
+                    PhotosPicker(selection: $pickerItem, matching: .images) {
+                        Image(systemName: "photo")
+                    }
+                    .onChange(of: pickerItem) { _, item in
+                        guard let item else { return }
+                        Task {
+                            if let data = try? await item.loadTransferable(type: Data.self) {
+                                pendingImage = data
+                            }
+                            pickerItem = nil
+                        }
+                    }
+
+                    Button {
+                        toggleRecord()
+                    } label: {
+                        Image(systemName: recorder == nil ? "mic" : "stop.circle.fill")
+                    }
+                    .disabled(transcribing)
+                    .foregroundStyle(recorder == nil ? Color.accentColor : Color.red)
+
                     TextField("说点什么…", text: $input, axis: .vertical)
                         .lineLimit(1...4)
                         .textFieldStyle(.roundedBorder)
                     Button(busy ? "生成中" : "发送") { send() }
                         .buttonStyle(.borderedProminent)
-                        .disabled(busy || input.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(busy || (input.trimmingCharacters(in: .whitespaces).isEmpty && pendingImage == nil))
                 }
                 .padding(12)
             }
@@ -85,9 +133,11 @@ struct ContentView: View {
 
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !busy else { return }
+        let image = pendingImage
+        guard !text.isEmpty || image != nil, !busy else { return }
         input = ""
-        messages.append(ChatMessage(role: .user, content: text))
+        pendingImage = nil
+        messages.append(ChatMessage(role: .user, content: text, image: image))
         busy = true
         let history = messages.filter { $0.role != .reasoning }
         let turns = [ChatMessage(role: .system, content: "你是运行在用户设备上的本地助手，回答简洁准确。")] + history
@@ -105,6 +155,43 @@ struct ContentView: View {
             }
         }
     }
+
+    /// 录音 → 直接把 wav 字节 POST 给服务端转写，结果填进输入框
+    private func toggleRecord() {
+        if let rec = recorder {
+            recorder = nil
+            guard let data = rec.stop() else { return }
+            transcribing = true
+            Task {
+                defer { transcribing = false }
+                do {
+                    let text = try await ChatApi.transcribe(baseUrl: baseUrl, key: apiKey, audio: data)
+                    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty {
+                        input = input.isEmpty ? clean : input + clean
+                    }
+                } catch {
+                    messages.append(ChatMessage(role: .assistant, content: "转写失败：\(error.localizedDescription)"))
+                }
+            }
+            return
+        }
+        AVAudioSession.sharedInstance().requestRecordPermission { granted in
+            DispatchQueue.main.async {
+                guard granted else {
+                    messages.append(ChatMessage(role: .assistant, content: "没有麦克风权限，无法录音"))
+                    return
+                }
+                let rec = AudioRecorder()
+                do {
+                    try rec.start()
+                    recorder = rec
+                } catch {
+                    messages.append(ChatMessage(role: .assistant, content: "录音失败：\(error.localizedDescription)"))
+                }
+            }
+        }
+    }
 }
 
 private struct MessageBubble: View {
@@ -113,13 +200,24 @@ private struct MessageBubble: View {
     var body: some View {
         HStack {
             if message.role == .user { Spacer(minLength: 40) }
-            Text(message.content)
-                .font(message.role == .reasoning ? .footnote : .body)
-                .italic(message.role == .reasoning)
-                .padding(10)
-                .background(background)
-                .foregroundStyle(message.role == .user ? Color.white : Color.primary)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 6) {
+                if let data = message.image, let ui = UIImage(data: data) {
+                    Image(uiImage: ui)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 200, maxHeight: 200)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                if !message.content.isEmpty {
+                    Text(message.content)
+                        .font(message.role == .reasoning ? .footnote : .body)
+                        .italic(message.role == .reasoning)
+                        .foregroundStyle(message.role == .user ? Color.white : Color.primary)
+                }
+            }
+            .padding(10)
+            .background(background)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
             if message.role != .user { Spacer(minLength: 40) }
         }
     }
@@ -181,5 +279,39 @@ private struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+/// 16 kHz 单声道 16 bit 的 wav 录音，录完直接把字节交给服务端转写
+final class AudioRecorder {
+    private var recorder: AVAudioRecorder?
+    private var url: URL?
+
+    func start() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+        try session.setActive(true)
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("locallm-\(Int(Date().timeIntervalSince1970)).wav")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatLinearPCM),
+            AVSampleRateKey: 16000,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ]
+        let rec = try AVAudioRecorder(url: tmp, settings: settings)
+        guard rec.record() else { throw URLError(.cannotWriteToFile) }
+        recorder = rec
+        url = tmp
+    }
+
+    func stop() -> Data? {
+        recorder?.stop()
+        recorder = nil
+        guard let u = url else { return nil }
+        url = nil
+        return try? Data(contentsOf: u)
     }
 }

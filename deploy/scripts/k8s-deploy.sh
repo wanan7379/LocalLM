@@ -12,7 +12,7 @@
 #   minikube image load locallm:0.9.4
 set -euo pipefail
 
-VERSION="${LOCALLM_VERSION:-0.9.3}"
+VERSION="${LOCALLM_VERSION:-0.9.4}"
 IMAGE="locallm"
 GPU=0
 NVIDIA=0

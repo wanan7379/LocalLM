@@ -443,7 +443,7 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases） ----------------
 
-    const val VERSION = "0.9.3"
+    const val VERSION = "0.9.4"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
 

@@ -1,7 +1,7 @@
 # LocalLM
 
 在手机和电脑上跑本地大模型：Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，
-聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.3**。模型权重、会话、训练数据都在本机，不经过云端。
+聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.4**。模型权重、会话、训练数据都在本机，不经过云端。
 
 - 推理内核：`llama.cpp`（CUDA / Vulkan / Metal / CPU）
 - 语音转写：`whisper.cpp`（macOS 改用 Voxtral 音频模型）
@@ -25,16 +25,16 @@
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.9.3 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.9.3 | 免安装 zip / MSI，自带 JRE 17，x64 |
-| Linux | ✅ 0.9.3 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17 |
-| macOS | ✅ 0.9.3 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
+| Android | ✅ 0.9.4 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.9.4 | 免安装 zip / MSI，自带 JRE 17，x64 |
+| Linux | ✅ 0.9.4 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17 |
+| macOS | ✅ 0.9.4 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
 | Docker / Kubernetes | ✅ 0.9.4 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
-| HarmonyOS NEXT | ⚠️ 0.9.3 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
-| iOS | ✅ 0.9.3 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
+| HarmonyOS NEXT | ⚠️ 0.9.4 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
+| iOS | ✅ 0.9.4 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
 | 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
 
-各端能力（0.9.3）：
+各端能力（0.9.4）：
 
 | 能力 | Android | Windows/Linux/macOS | Docker / K8s | HarmonyOS | iOS |
 | --- | --- | --- | --- | --- | --- |
@@ -49,13 +49,13 @@
 
 ## 下载
 
-到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.3-*`：
+到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.4-*`：
 
 - Android：`arm64-debug.apk`
 - Windows：`win64.zip` / `win64.msi`
 - Linux：`linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}`
 - macOS：`macos-{arm64,x64}.{pkg,dmg}`
-- 容器部署材料：`locallm-container-0.9.3.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
+- 容器部署材料：`locallm-container-0.9.4.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
 - 校验：`SHA256SUMS` 与 `SHA256SUMS.asc`
 
 一键安装：

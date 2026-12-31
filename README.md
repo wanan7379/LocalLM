@@ -1,7 +1,7 @@
 # LocalLM
 
 在**自己设备上**跑的大模型：本地推理、OpenAI 兼容接口、给几个链接就能微调。
-Android、Windows、Linux、macOS、HarmonyOS 五端可用，版本号统一为 **0.8.3**。
+Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，版本号统一为 **0.8.4**。
 
 推理内核统一用 [llama.cpp](https://github.com/ggml-org/llama.cpp)，语音转写用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)，
 所以各平台模型行为一致，差异只在壳层与加速后端。
@@ -26,7 +26,7 @@ Android、Windows、Linux、macOS、HarmonyOS 五端可用，版本号统一为 
 - [端上训练](#端上训练)
 - [自动更新](#自动更新)
 - [构建](#构建)
-- [一键安装脚本](#一键安装脚本linux--macos)
+- [一键安装脚本](#一键安装脚本)
 - [目录结构](#目录结构)
 - [已知限制](#已知限制)
 - [更新日志](#更新日志)（见 [docs/更新日志.md](docs/更新日志.md)）
@@ -63,12 +63,12 @@ Android、Windows、Linux、macOS、HarmonyOS 五端可用，版本号统一为 
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.8.3 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.8.3 | 免安装 zip / MSI，自带 JRE 17，x64 |
-| Linux | ✅ 0.8.3 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份，自带 JRE 17 |
-| macOS | ✅ 0.8.3 | `pkg` / `dmg`，Apple Silicon（arm64）与 Intel（x64）各一份，自带 JRE 17 |
-| HarmonyOS NEXT | ⚠️ 0.8.3 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；通过 HTTP 调本机/局域网服务 |
-| iOS | ⏳ 未做 | 需 Xcode 壳 + 自签；商店不接受下载模型与端上训练 |
+| Android | ✅ 0.8.4 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.8.4 | 免安装 zip / MSI，自带 JRE 17，x64 |
+| Linux | ✅ 0.8.4 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份，自带 JRE 17 |
+| macOS | ✅ 0.8.4 | `pkg` / `dmg`，Apple Silicon（arm64）与 Intel（x64）各一份，自带 JRE 17 |
+| HarmonyOS NEXT | ⚠️ 0.8.4 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；通过 HTTP 调本机/局域网服务 |
+| iOS | ✅ 0.8.4 | `ios/` Xcode 工程（SwiftUI），需自签安装；作为局域网/公网客户端 |
 | 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
 
 ---
@@ -79,22 +79,22 @@ Android、Windows、Linux、macOS、HarmonyOS 五端可用，版本号统一为 
 
 | 产物 | 用法 |
 | --- | --- |
-| `LocalLM-0.8.3-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
-| `LocalLM-0.8.3-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
-| `LocalLM-0.8.3-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
-| `LocalLM-0.8.3-linux-x64.deb` / `.rpm` / `.pkg.tar.zst` | Debian/Ubuntu、Fedora/RHEL/openSUSE、Arch 系，装在 `/usr/lib/locallm` |
-| `LocalLM-0.8.3-linux-arm64.deb` / `.rpm` / `.pkg.tar.zst` | 同上，适配 64 位 ARM 机器（如树莓派 4/5、ARM 服务器） |
-| `LocalLM-0.8.3-macos-arm64.dmg` / `.pkg` | Apple Silicon（M1/M2/M3/M4），拖入「应用程序」或双击安装 |
-| `LocalLM-0.8.3-macos-x64.dmg` / `.pkg` | Intel Mac |
+| `LocalLM-0.8.4-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
+| `LocalLM-0.8.4-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
+| `LocalLM-0.8.4-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
+| `LocalLM-0.8.4-linux-x64.deb` / `.rpm` / `.pkg.tar.zst` | Debian/Ubuntu、Fedora/RHEL/openSUSE、Arch 系，装在 `/usr/lib/locallm` |
+| `LocalLM-0.8.4-linux-arm64.deb` / `.rpm` / `.pkg.tar.zst` | 同上，适配 64 位 ARM 机器（如树莓派 4/5、ARM 服务器） |
+| `LocalLM-0.8.4-macos-arm64.dmg` / `.pkg` | Apple Silicon（M1/M2/M3/M4），拖入「应用程序」或双击安装 |
+| `LocalLM-0.8.4-macos-x64.dmg` / `.pkg` | Intel Mac |
 
 Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需先卸载（会清数据）。
 
 Linux 安装：
 
 ```bash
-sudo dpkg -i LocalLM-0.8.3-linux-x64.deb          # Debian / Ubuntu
-sudo rpm -i  LocalLM-0.8.3-linux-x64.rpm          # Fedora / RHEL / openSUSE
-sudo pacman -U LocalLM-0.8.3-linux-x64.pkg.tar.zst  # Arch / Manjaro
+sudo dpkg -i LocalLM-0.8.4-linux-x64.deb          # Debian / Ubuntu
+sudo rpm -i  LocalLM-0.8.4-linux-x64.rpm          # Fedora / RHEL / openSUSE
+sudo pacman -U LocalLM-0.8.4-linux-x64.pkg.tar.zst  # Arch / Manjaro
 locallm                                            # 从终端或应用菜单启动
 ```
 
@@ -105,9 +105,9 @@ macOS 安装：
 
 ```bash
 # 方式一：pkg（推荐，自动装到 /Applications 并处理权限）
-sudo installer -pkg LocalLM-0.8.3-macos-arm64.pkg -target /
+sudo installer -pkg LocalLM-0.8.4-macos-arm64.pkg -target /
 # 方式二：dmg（挂载后把 LocalLM 拖进「应用程序」）
-open LocalLM-0.8.3-macos-arm64.dmg
+open LocalLM-0.8.4-macos-arm64.dmg
 ```
 
 首次打开会被 Gatekeeper 拦下（未做 Apple 公证），右键「打开」或在
@@ -143,7 +143,7 @@ open LocalLM-0.8.3-macos-arm64.dmg
 
 ### macOS
 
-1. 双击 `LocalLM-0.8.3-macos-arm64.pkg`（Intel Mac 用 `macos-x64`），或挂载 dmg 拖进「应用程序」
+1. 双击 `LocalLM-0.8.4-macos-arm64.pkg`（Intel Mac 用 `macos-x64`），或挂载 dmg 拖进「应用程序」
 2. 首次打开右键「打开」放行 Gatekeeper
 3. 「模型」页粘贴 gguf 地址下载，或放进 `~/Library/Application Support/LocalLM/models/`
 4. 「服务」页填端口 → 启动，「对话」「训练」页开始用
@@ -154,6 +154,15 @@ open LocalLM-0.8.3-macos-arm64.dmg
 2. 在 `harmony/entry/src/main/ets/common/Config.ets` 里填服务地址（默认 `http://127.0.0.1:8080/v1`）
 3. 连接真机运行：鸿蒙端只做界面与 HTTP 客户端，推理仍由本机或局域网里的 LocalLM 服务完成
 4. 若要装到手机独立使用，需要先在本机/路由器上跑服务并开放局域网访问 + API Key
+
+### iOS
+
+1. macOS 上用 Xcode 15+ 打开 `ios/LocalLM.xcodeproj`
+2. Signing & Capabilities 选自己的 Team（bundle id 默认 `io.locallm.ios`）
+3. 真机运行，或 Archive 出 IPA 后用 AltStore / Sideloadly 自签安装
+4. 电脑端开启「允许局域网访问」，iOS「设置」里填 `http://<电脑IP>:8080/v1` 与 API Key
+
+iOS 端同样只做客户端，推理由本机或局域网里的 LocalLM 完成。
 
 ---
 
@@ -212,7 +221,8 @@ Windows 端当前为单实例 + 自定义端口 + 简化模型名 + GPU 开关�
 - 有实例启动时网关自动开启，「服务」页可以改端口、关闭、复制 Base URL
 - `GET /v1/models` 合并所有运行中实例的简化名
 - `POST /v1/chat/completions` 读取请求体里的 `model`，转发到对应实例；SSE 边收边发，不缓冲
-- 未知的 `model`（例如 `local`）回落到第一个运行中的实例
+- 只有 `model` 为空或写 `local` / `auto` / `default` 才回落到第一个运行中的实例；
+  其它未知模型返回 `404 model_not_found` 并列出可用模型，不再静默用第一个实例回答
 - 对话页顶部的模型下拉直接展示 `/v1/models` 的返回（多实例就是多行），选中即为请求里的 `model`
 - **`GET /v1/models` 与 `/health` 永远免鉴权**，客户端可以先拉列表再决定带哪个 Key
 - 局域网与鉴权只作用在网关上：开启后网关绑 `0.0.0.0` 并校验 `Authorization: Bearer <key>`，
@@ -246,12 +256,13 @@ curl http://127.0.0.1:8080/v1/models
 
 ### 分享给别人用（API Key）
 
-Android「服务 → 分享给别人用」：
+Android「服务 → 分享给别人用」，Windows / Linux / macOS「服务 → 访问控制」都有同一组开关：
 
-1. 打开「允许局域网访问」（只有网关改绑 `0.0.0.0`，实例仍然只听 `127.0.0.1`）
-2. 「生成密钥」—— `SecureRandom` 生成 `sk-` 前缀 24 字节串，鉴权由网关完成
-3. 页面会显示 `http://<内网IP>:8080/v1`，连同 Key 一起发给对方
+1. 打开「允许局域网访问」（网关/服务改绑 `0.0.0.0`，实例仍然只听 `127.0.0.1`）
+2. 0.8.4 起，开启时若 Key 为空会**自动生成**一个，避免一开就裸奔；也可以手动「生成密钥」
+3. 页面会显示 `http://<内网IP>:8080/v1`（桌面端显示在「服务地址」卡片里），连同 Key 一起发给对方
 4. `/v1/models`、`/health` 不校验 Key，其它接口（对话/补全/嵌入/转写）都要带 `Authorization: Bearer <key>`
+5. 改完端口 / 局域网开关后需要重启服务（Android 网关会自动重开监听）
 
 对方这样调：
 
@@ -276,11 +287,16 @@ curl http://192.168.1.23:8080/v1/chat/completions \
 
 ### 跨公网
 
-设备通常在大内网，直接映射端口不可行也不安全，建议：
+设备通常在大内网，直接映射端口不可行也不安全。0.8.4 起 Android 网关与桌面端服务都支持绑定
+`0.0.0.0`，下面三种方式按需选：
 
-- **Cloudflare Tunnel**：`cloudflared tunnel --url http://127.0.0.1:8080`，拿到 https 域名
-- **frp / ngrok**：映射本地端口，同样只暴露 https
-- 必须保留 API Key 并定期轮换——本地服务是明文 HTTP，公网必须套 TLS
+1. **端口转发**（有公网 IP 的路由器）：把公网 `8080` 转发到运行 LocalLM 的机器 `8080`；
+   桌面端还需在防火墙放行该端口（Windows 会弹「允许访问」）
+2. **Cloudflare Tunnel**：`cloudflared tunnel --url http://127.0.0.1:8080`，拿到 https 域名
+3. **frp / ngrok / ssh -R**：映射本地端口，同样只暴露 https
+
+必须保留 API Key 并定期轮换——本地服务是明文 HTTP，公网必须套 TLS。
+Android 端在「服务 → 分享给别人用」里勾选后会把网关绑到 `0.0.0.0`，未设 Key 时自动生成。
 
 注意：单实例只有一个模型在算，多人并发会排队，吞吐上限就是设备算力。
 
@@ -444,8 +460,8 @@ Windows 发行包 = `LocalLM.jar` + 内置 JRE + `bin/` + `models/` + 启动脚�
 ### 打包 MSI
 
 ```bash
-python3 scripts/gen-wxs.py dist/LocalLM-0.8.3-win64.msi   # 递归生成 wxs
-wixl -o dist/LocalLM-0.8.3-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
+python3 scripts/gen-wxs.py dist/LocalLM-0.8.4-win64.msi   # 递归生成 wxs
+wixl -o dist/LocalLM-0.8.4-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
 ```
 
 Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs。
@@ -455,7 +471,7 @@ Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs�
 ```bash
 # 依赖：dpkg-deb、rpmbuild（rpm/rpm-build）、zstd、tar
 scripts/package-linux.sh x64     # 或 arm64
-# 产物：dist/LocalLM-0.8.3-linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}
+# 产物：dist/LocalLM-0.8.4-linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}
 ```
 
 脚本按 FHS 布局打包：程序与原生库装到 `/usr/lib/locallm`，启动器 `/usr/bin/locallm`
@@ -467,12 +483,13 @@ scripts/package-linux.sh x64     # 或 arm64
 ```bash
 # 依赖：xar、cpio、bomutils（mkbom）、hfsprogs、libdmg-hfsplus
 scripts/package-macos.sh arm64   # 或 x64
-# 产物：dist/LocalLM-0.8.3-macos-{arm64,x64}.{pkg,dmg}
+# 产物：dist/LocalLM-0.8.4-macos-{arm64,x64}.{pkg,dmg}
 ```
 
-macOS 包是自包含的 `LocalLM.app`：内置对应架构的 JRE 17、`llama-server`（Metal 加速）、
-`whisper-cli`，`Contents/Resources` 下放 `bin/` 与 jar。pkg 是 flat package（`xar` + `cpio`），
-dmg 是压缩的 HFS+ 镜像，里面只有 `LocalLM.app` 和「应用程序」快捷方式。
+macOS 包是自包含的 `LocalLM.app`：内置对应架构的 JRE 17、`llama-server`（Metal 加速），
+`Contents/Resources` 下放 `bin/` 与 jar。pkg 是 flat package（`xar` + `cpio`），
+dmg 是 HFS 混合镜像封装的 UDIF，里面是 `LocalLM.app` 和安装说明。
+当前不含 `whisper-cli`（上游没有 macOS 预编译）。
 
 ### 鸿蒙应用
 
@@ -486,6 +503,18 @@ hvigorw assembleHap --mode module -p product=default
 签名用 `signing/harmony/` 下的配置（见该目录 README）；没有华为开发者证书时可先用
 DevEco 的自动签名。
 
+### iOS
+
+```bash
+# 需要 macOS + Xcode 15
+open ios/LocalLM.xcodeproj
+xcodebuild -project ios/LocalLM.xcodeproj -scheme LocalLM \
+  -configuration Release -destination 'generic/platform=iOS' archive
+# 产物：Xcode Organizer 里导出 IPA（未上架需自签安装）
+```
+
+iOS 端不进 App Store：依赖本地/局域网服务，且 App Store 不接受下载模型与端上训练。
+
 
 ### 其它 GPU 后端
 
@@ -497,7 +526,27 @@ DevEco 的自动签名。
 
 ---
 
-## 一键安装脚本（Linux / macOS）
+## 一键安装脚本
+
+### Windows
+
+[scripts/install.ps1](scripts/install.ps1)：
+
+```powershell
+# 直接装最新版（会弹 UAC）
+irm https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/install.ps1 | iex
+
+# 指定版本 / 本地包 / 绿色版（解压到 %LOCALAPPDATA%\Programs\LocalLM，不写注册表）
+.\install.ps1 -Version 0.8.4
+.\install.ps1 -LocalFile .\LocalLM-0.8.4-win64.msi
+.\install.ps1 -Zip
+```
+
+- 默认走 MSI（`msiexec /i`），完成后可在开始菜单/桌面找到 LocalLM
+- `-Zip` 解压即用并创建桌面快捷方式，不需要管理员权限
+- 会打印 `Get-AuthenticodeSignature` 结果；自签证书显示 Unknown 属正常
+
+### Linux / macOS
 
 [scripts/install.sh](scripts/install.sh) 自动识别发行版与 CPU 架构，挑对应的发行包并调用系统包管理器：
 
@@ -506,8 +555,8 @@ DevEco 的自动签名。
 curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/install.sh | bash
 
 # 指定版本 / 本地包 / 只看要执行的命令
-./scripts/install.sh --version 0.8.3
-./scripts/install.sh --from ./dist/LocalLM-0.8.3-macos-arm64.pkg
+./scripts/install.sh --version 0.8.4
+./scripts/install.sh --from ./dist/LocalLM-0.8.4-macos-arm64.pkg
 ./scripts/install.sh --dry-run
 ```
 
@@ -532,14 +581,17 @@ app/                          Android 壳（Kotlin + Compose）
     ui/                       四个页面 + 主题 + Markdown 渲染
   src/main/jniLibs/arm64-v8a/ 预编译原生可执行文件（Vulkan 版 llama-server）
 desktop/                      Compose Desktop 壳（Windows/Linux/macOS）
-scripts/                      原生库构建、Windows MSYS2 构建、MSI 与 Linux 包生成
+harmony/                      HarmonyOS NEXT 客户端（ArkTS + Stage）
+ios/                          iOS 客户端（SwiftUI + Xcode 工程）
+signing/                      各端统一签名材料（Android/Win/Linux/macOS/鸿蒙）
+scripts/                      原生库构建、MSI / Linux / macOS 打包、一键安装脚本
 ```
 
 本地构建环境（都已在 `.gitignore` 中，不进仓库）：
 
 - `.vendor/`：llama.cpp / whisper.cpp 源码与构建目录
 - `.toolchain/`：SDK、NDK、Vulkan 头文件等下载缓存
-- `keystore/`、`keystore.properties`：Android 签名（**务必不要提交**）
+- `keystore/`、`keystore.properties`：旧的 Android 签名位置（构建会优先读 `signing/android/`）
 
 ---
 
@@ -561,12 +613,15 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 与 L
   macOS 与鸿蒙需要 Apple / 华为开发者账号，仓库内只放占位配置
 - macOS 包未做 Apple 公证（Notarization），首次打开需右键「打开」或在「隐私与安全性」里放行
 - 鸿蒙应用需要 DevEco Studio 构建与签名，仓库提供完整工程与配置，未在真机验证
+- iOS 工程需要 macOS + Xcode 构建与自签，未在真机 / 模拟器验证
+- 局域网/公网开放的是明文 HTTP，务必设 API Key；公网请务必套 TLS（隧道或反代）
+- `/v1/models`、`/health` 即使开启鉴权也免 Key，会暴露模型名与数量
 
 ---
 
 ## 更新日志
 
-见 [docs/更新日志.md](docs/更新日志.md)（0.8.3 及更早版本）。
+见 [docs/更新日志.md](docs/更新日志.md)（0.8.4 及更早版本）。
 
 ---
 

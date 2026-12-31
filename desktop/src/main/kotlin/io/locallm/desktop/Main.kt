@@ -320,7 +320,11 @@ fun main() = application {
                                 log = serverLog,
                                 modelName = active?.name ?: "未选择模型",
                                 lan = lan,
-                                onLan = { lan = it },
+                                onLan = {
+                                    lan = it
+                                    // 对外开放自动补一个 Key，避免裸奔
+                                    if (it && apiKey.isBlank()) apiKey = generateKey()
+                                },
                                 apiKey = apiKey,
                                 onApiKey = { apiKey = it },
                                 portText = portText,
@@ -746,7 +750,8 @@ private fun ColumnScope.ServePane(
                 ) { Text("复制") }
             }
             Text(
-                "密钥只在开启局域网（绑定 0.0.0.0）时生效；本机 127.0.0.1 访问不需要，/v1/models 可直接取。HTTP 明文，只在内网使用。",
+                "密钥只在开启局域网（绑定 0.0.0.0）时生效；本机 127.0.0.1 访问不需要，/v1/models 可直接取。HTTP 明文，只在内网使用。" +
+                    "公网调试请在路由器把端口转发到本机，或用 cloudflared / frp / ssh -R 建隧道，并保留 API Key。",
                 style = MaterialTheme.typography.bodySmall,
                 color = Dim,
                 modifier = Modifier.padding(top = 8.dp),

@@ -344,8 +344,23 @@ fun ServeScreen(vm: AppViewModel) {
                         checked = lan,
                         onCheckedChange = {
                             lan = it
+                            // 对外开放不能没有钥匙：空白时自动生成一个
+                            if (it && key.isBlank()) {
+                                key = ServerManager.generateKey()
+                                ServerManager.setApiKey(key)
+                                vm.toast("已生成 API Key，局域网/公网访问需要带上它")
+                            }
                             vm.setLan(it)
                         },
+                    )
+                }
+                if (lan) {
+                    Text(
+                        "公网调试：路由器上把网关端口转发到本机，或用 cloudflared / frp / ssh -R 建隧道；" +
+                            "务必保留 API Key，HTTP 明文不要长期暴露。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
                 }
                 Spacer(Modifier.height(10.dp))

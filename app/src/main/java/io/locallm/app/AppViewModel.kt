@@ -24,6 +24,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     data class ChatMsg(val role: String, val content: String, val streaming: Boolean = false)
 
+    data class DeviceInfo(
+        val cores: Int = 0,
+        val totalGb: Double = 0.0,
+        val availGb: Double = 0.0,
+    )
+
+    private val _device = MutableStateFlow(DeviceInfo())
+    val device: StateFlow<DeviceInfo> = _device.asStateFlow()
+
     private val _models = MutableStateFlow<List<ModelInfo>>(emptyList())
     val models: StateFlow<List<ModelInfo>> = _models.asStateFlow()
 
@@ -50,8 +59,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val train = TrainManager.state
 
     init {
+        refreshDevice()
         refreshModels()
         _active.value = ModelStore.active()
+    }
+
+    fun refreshDevice() {
+        val am = getApplication<Application>().getSystemService(android.app.ActivityManager::class.java)
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        val gb = 1024.0 * 1024.0 * 1024.0
+        _device.value = DeviceInfo(
+            cores = Runtime.getRuntime().availableProcessors(),
+            totalGb = info.totalMem / gb,
+            availGb = info.availMem / gb,
+        )
     }
 
     // ---------------- 模型 ----------------

@@ -191,9 +191,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 对话 ----------------
 
+    private var chatJob: kotlinx.coroutines.Job? = null
+
     fun send(text: String) {
         if (text.isBlank() || _busyChat.value) return
-        viewModelScope.launch {
+        chatJob = viewModelScope.launch {
             _busyChat.value = true
             try {
                 if (!ensureServer()) {
@@ -218,16 +220,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     })
                 }
-                _chat.update { list ->
-                    list.mapIndexed { i, m -> if (i == list.lastIndex) m.copy(streaming = false) else m }
-                }
+                val answer = sb.toString().trim()
+                finishLast(if (answer.isEmpty()) "（模型没有返回内容，试试换个模型或到“服务”页看日志）" else answer)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                finishLast("（已停止生成）")
+                throw e
             } catch (e: Exception) {
-                _chat.update { list ->
-                    list.mapIndexed { i, m -> if (i == list.lastIndex) m.copy(streaming = false) else m }
-                }
-                toast("推理失败：${e.message}")
+                finishLast("⚠️ 推理失败：${e.message ?: e.javaClass.simpleName}")
             } finally {
                 _busyChat.value = false
+                chatJob = null
+            }
+        }
+    }
+
+    /** 中断正在进行的生成（网络卡住时也能立刻恢复输入） */
+    fun stopGenerating() {
+        ChatClient.cancel()
+        chatJob?.cancel()
+        chatJob = null
+        _busyChat.value = false
+        if (_chat.value.lastOrNull()?.streaming == true) {
+            finishLast(_chat.value.last().content.ifBlank { "（已停止生成）" })
+        }
+    }
+
+    private fun finishLast(content: String) {
+        _chat.update { list ->
+            list.mapIndexed { i, m ->
+                if (i == list.lastIndex) m.copy(content = content, streaming = false) else m
             }
         }
     }

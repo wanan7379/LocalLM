@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -22,11 +23,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +59,8 @@ fun ChatScreen(vm: AppViewModel) {
     val active by vm.active.collectAsStateWithLifecycle()
 
     var input by remember { mutableStateOf("") }
+    var showModels by remember { mutableStateOf(false) }
+    val models by vm.models.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.content) {
@@ -62,7 +70,6 @@ fun ChatScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             "对话",
-            active?.name ?: "尚未选择模型",
             trailing = {
                 when (server.phase) {
                     ServerManager.Phase.RUNNING -> Pill("在线")
@@ -72,6 +79,44 @@ fun ChatScreen(vm: AppViewModel) {
                 }
             },
         )
+
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            OutlinedButton(
+                onClick = { showModels = true },
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    "模型 · " + (active?.name ?: "未选择"),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 250.dp),
+                )
+            }
+            DropdownMenu(expanded = showModels, onDismissRequest = { showModels = false }) {
+                if (models.isEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("还没有模型，去“模型”页下载") },
+                        onClick = { showModels = false },
+                    )
+                }
+                models.forEach { m ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                (if (active?.name == m.name) "✓ " else "") + m.name,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        },
+                        onClick = {
+                            vm.useModel(m.file)
+                            showModels = false
+                        },
+                    )
+                }
+            }
+        }
 
         if (messages.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
@@ -110,16 +155,25 @@ fun ChatScreen(vm: AppViewModel) {
                 ),
             )
             Spacer(Modifier.width(8.dp))
-            FilledIconButton(
-                onClick = {
-                    val t = input
-                    input = ""
-                    vm.send(t)
-                },
-                enabled = !busy && input.isNotBlank(),
-                modifier = Modifier.size(52.dp),
-            ) {
-                Icon(Icons.Filled.ArrowUpward, contentDescription = "发送")
+            if (busy) {
+                FilledIconButton(
+                    onClick = { vm.stopGenerating() },
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Icon(Icons.Filled.Stop, contentDescription = "停止生成")
+                }
+            } else {
+                FilledIconButton(
+                    onClick = {
+                        val t = input
+                        input = ""
+                        vm.send(t)
+                    },
+                    enabled = input.isNotBlank(),
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Icon(Icons.Filled.ArrowUpward, contentDescription = "发送")
+                }
             }
         }
     }

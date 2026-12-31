@@ -10,8 +10,15 @@ import java.util.concurrent.TimeUnit
 data class ModelInfo(val file: File) {
     val name: String get() = file.name
     val sizeMb: Long get() = file.length() / (1024 * 1024)
-    val sizeLabel: String
-        get() = if (sizeMb >= 1024) String.format("%.2f GB", sizeMb / 1024.0) else "$sizeMb MB"
+    val sizeLabel: String get() = ModelMeta.sizeLabel(file.length())
+    /** 文件名里的量化，如 Q4_K_M；没有就空 */
+    val quant: String get() = ModelMeta.quant(file.name)
+    /** 文件名里的参数量，如 0.5B */
+    val params: String get() = ModelMeta.params(file.name)
+    /** 配了 mmproj 才算能看图 */
+    val vision: Boolean get() = ModelStore.mmprojFor(file) != null
+    /** 只有 F32 权重能直接微调 */
+    val trainable: Boolean get() = ModelMeta.trainable(file.name)
 }
 
 object ModelStore {

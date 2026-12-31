@@ -146,7 +146,7 @@ def main():
         target = work / "bin" / dst
         shutil.copy(src, target)
         target.chmod(0o755)
-    for name in ("fake-alpha.gguf", "fake-beta.gguf", "mmproj-fake-alpha.gguf", "ggml-tiny.bin"):
+    for name in ("fake-alpha-0.5b-q4_k_m.gguf", "fake-beta-f32.gguf", "mmproj-fake-alpha.gguf", "ggml-tiny.bin"):
         (work / "models" / name).write_bytes(b"GGUF" + name.encode())
 
     port = free_port()
@@ -155,7 +155,7 @@ def main():
     env.update({
         "LOCALLM_PORT": str(port),
         "LOCALLM_API_KEY": KEY,
-        "LOCALLM_MODELS": "alpha=fake-alpha.gguf,beta=fake-beta.gguf",
+        "LOCALLM_MODELS": "alpha=fake-alpha-0.5b-q4_k_m.gguf,beta=fake-beta-f32.gguf",
         "LOCALLM_CTX": "2048",
         "WHISPER_LOG": str(whisper_log),
     })
@@ -206,6 +206,16 @@ def main():
         check("/v1/models 声明思考与搜索",
               all(by_id[a]["locallm"].get("reasoning") and by_id[a]["locallm"].get("web_search") for a in ids))
         check("实例端口各不相同", len({d.get("port") for d in data}) == 2, str([d.get("port") for d in data]))
+        alpha_meta = by_id.get("alpha", {}).get("locallm", {})
+        beta_meta = by_id.get("beta", {}).get("locallm", {})
+        check("/v1/models 带量化标签", alpha_meta.get("quant") == "Q4_K_M", json.dumps(alpha_meta, ensure_ascii=False))
+        check("/v1/models 带参数量", alpha_meta.get("params") == "0.5B", json.dumps(alpha_meta, ensure_ascii=False))
+        check("/v1/models 带体积",
+              isinstance(alpha_meta.get("size_bytes"), int) and alpha_meta.get("size_bytes") > 0
+              and bool(alpha_meta.get("size")), json.dumps(alpha_meta, ensure_ascii=False))
+        check("量化模型标不可训练", alpha_meta.get("trainable") is False, json.dumps(alpha_meta, ensure_ascii=False))
+        check("F32 模型标可训练", beta_meta.get("trainable") is True, json.dumps(beta_meta, ensure_ascii=False))
+        check("/v1/models 带 GPU 后端", alpha_meta.get("backend") == "cpu", json.dumps(alpha_meta, ensure_ascii=False))
 
         root = req(port, "GET", "/")
         eps = (root.get("json") or {}).get("endpoints") or []

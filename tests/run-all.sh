@@ -92,6 +92,7 @@ else
   if "${KOTLIN_JAVA:-java}" -cp "$KOTLINC_CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
       -no-stdlib -no-reflect -nowarn -classpath "$STDLIB" -d "$WORK" \
       "$ROOT/app/src/main/java/io/locallm/app/engine/GgufMeta.kt" \
+      "$ROOT/app/src/main/java/io/locallm/app/engine/ModelMeta.kt" \
       "$ROOT/tests/jvm/GgufMetaTest.kt" >"$WORK/build.log" 2>&1; then
     if "${JAVA:-java}" -cp "$WORK:$STDLIB" GgufMetaTestKt; then ok "Android GGUF 解析"; else bad "Android GGUF 解析"; TOTAL_FAIL=$((TOTAL_FAIL + 1)); fi
   else

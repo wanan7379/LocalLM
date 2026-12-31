@@ -166,6 +166,21 @@ def main():
     check("退出时关闭隧道", "Tunnel.shutdown()" in read("desktop/src/main/kotlin/io/locallm/desktop/MultiServer.kt"),
           "MultiServer.kt")
 
+    section("模型元数据补全")
+    d_engine = read("desktop/src/main/kotlin/io/locallm/desktop/Engine.kt")
+    check("桌面能推量化/参数量", "fun quantOf(" in d_engine and "fun paramsOf(" in d_engine, "Engine.kt")
+    check("Android 有 ModelMeta", exists("app/src/main/java/io/locallm/app/engine/ModelMeta.kt"), "ModelMeta.kt")
+    check("Android ModelInfo 带量化/参数量/视觉/可训练",
+          all(k in read("app/src/main/java/io/locallm/app/engine/ModelStore.kt")
+              for k in ("val quant", "val params", "val vision", "val trainable")), "ModelStore.kt")
+    for key in ("quant", "params", "size_bytes", "size", "trainable", "backend"):
+        check(f"桌面 /v1/models 带 {key}", f'"{key}"' in gw, "DesktopGateway.kt")
+        check(f"Android /v1/models 带 {key}", f'"{key}"' in agw, "Gateway.kt")
+    check("桌面模型页展示补全参数",
+          "Engine.quantOf(f.name)" in d_main and "MultiServer.hasVision(f)" in d_main, "Main.kt")
+    check("Android 模型页展示补全参数",
+          "ModelMeta.quantLabel" in read("app/src/main/java/io/locallm/app/ui/ModelsScreen.kt"), "ModelsScreen.kt")
+
     section("Android 打包资源")
     manifest = read("app/src/main/AndroidManifest.xml")
     for perm in ("INTERNET", "RECORD_AUDIO", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",

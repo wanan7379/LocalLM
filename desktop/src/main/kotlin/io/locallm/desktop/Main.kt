@@ -1562,8 +1562,17 @@ private fun ColumnScope.ModelsPane(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        val quant = Engine.quantOf(f.name)
+                        val params = Engine.paramsOf(f.name)
+                        val tags = buildList {
+                            add(Engine.sizeLabel(f.length()))
+                            if (quant.isNotBlank()) add(quant)
+                            if (params.isNotBlank()) add(params)
+                            if (MultiServer.hasVision(f)) add("视觉")
+                            add(if (Engine.trainableOf(f.name)) "可训练" else "仅推理")
+                        }
                         Text(
-                            "${f.length() / 1048576} MB" + if (f == active) " · 使用中" else "",
+                            (if (f == active) "使用中 · " else "") + tags.joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (f == active) Mint else Dim,
                         )

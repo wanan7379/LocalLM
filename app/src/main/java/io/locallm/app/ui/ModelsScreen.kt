@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.locallm.app.AppViewModel
 import io.locallm.app.engine.ModelInfo
+import io.locallm.app.engine.ModelMeta
 import io.locallm.app.update.UpdateManager
 
 private enum class Cat(val label: String) {
@@ -377,7 +378,12 @@ fun ModelsScreen(vm: AppViewModel) {
                     Text(
                         buildString {
                             append(m.sizeLabel)
-                            if (meta != null) append(" · ${meta.quantLabel} · ${meta.paramLabel}")
+                            val q = ModelMeta.quantLabel(m.name, meta)
+                            if (q.isNotBlank()) append(" · $q")
+                            val p = meta?.paramLabel ?: m.params
+                            if (p.isNotBlank()) append(" · $p")
+                            if (m.vision) append(" · 视觉")
+                            append(if (meta?.isF32 == true || m.trainable) " · 可训练" else " · 仅推理")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -1,4 +1,5 @@
 import io.locallm.app.engine.GgufMeta
+import io.locallm.app.engine.ModelMeta
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -101,6 +102,32 @@ fun main() {
         GgufMeta("x", 15, 7_000_000L).paramLabel)
     check("未知量化类型有兜底", GgufMeta("x", 99, 1L).quantLabel == "T99",
         GgufMeta("x", 99, 1L).quantLabel)
+
+    println("== 模型元信息（从文件名推）")
+    check("识别量化 Q4_K_M",
+        ModelMeta.quant("qwen2.5-0.5b-instruct-q4_k_m.gguf") == "Q4_K_M",
+        ModelMeta.quant("qwen2.5-0.5b-instruct-q4_k_m.gguf"))
+    check("识别量化 Q8_0", ModelMeta.quant("llama-3-8b-q8_0.gguf") == "Q8_0",
+        ModelMeta.quant("llama-3-8b-q8_0.gguf"))
+    check("识别 F32", ModelMeta.quant("foo-f32.gguf") == "F32", ModelMeta.quant("foo-f32.gguf"))
+    check("没有量化时为空", ModelMeta.quant("smollm2-360m.gguf") == "",
+        ModelMeta.quant("smollm2-360m.gguf"))
+    check("识别参数量", ModelMeta.params("qwen2.5-0.5b-instruct-q4_k_m.gguf") == "0.5B",
+        ModelMeta.params("qwen2.5-0.5b-instruct-q4_k_m.gguf"))
+    check("多段数字取最后一个", ModelMeta.params("llama-3.2-1b-instruct.gguf") == "1B",
+        ModelMeta.params("llama-3.2-1b-instruct.gguf"))
+    check("没有参数量时为空", ModelMeta.params("ggml-tiny.bin") == "",
+        ModelMeta.params("ggml-tiny.bin"))
+    check("体积显示 MB", ModelMeta.sizeLabel(500L * 1024 * 1024) == "500 MB",
+        ModelMeta.sizeLabel(500L * 1024 * 1024))
+    check("体积显示 GB", ModelMeta.sizeLabel(3L * 1024 * 1024 * 1024).endsWith("GB"),
+        ModelMeta.sizeLabel(3L * 1024 * 1024 * 1024))
+    check("F32 可训练", ModelMeta.trainable("foo-f32.gguf"))
+    check("量化模型不可训练", !ModelMeta.trainable("foo-q4_k_m.gguf"))
+    check("文件头量化优先", ModelMeta.quantLabel("foo-q4_k_m.gguf", GgufMeta("x", 7, 1L)) == "Q8_0",
+        ModelMeta.quantLabel("foo-q4_k_m.gguf", GgufMeta("x", 7, 1L)))
+    check("没有文件头时退回文件名", ModelMeta.quantLabel("foo-q4_k_m.gguf", null) == "Q4_K_M",
+        ModelMeta.quantLabel("foo-q4_k_m.gguf", null))
 
     println()
     println("Android GGUF 解析：$passed 通过，${failures.size} 失败")

@@ -48,6 +48,8 @@ object Gateway {
 
     private const val PREF = "server"
     const val DEFAULT_PORT = 8080
+    /** 与 ServerManager.start 的默认上下文长度保持一致 */
+    private const val DEFAULT_CTX = 2048
 
     data class Status(
         val running: Boolean = false,
@@ -526,40 +528,41 @@ object Gateway {
         val arr = org.json.JSONArray()
         ServerManager.instances.value.filter { it.running || it.phase == ServerManager.Phase.STARTING }
             .forEach { inst ->
-                arr.put(
-                    JSONObject()
-                        .put("id", inst.alias)
-                        .put("object", "model")
-                        .put("created", created)
-                        .put("owned_by", "locallm")
-                        .put("root", inst.model.name)
-                        .put("port", inst.port)
-                        .put("locallm", JSONObject()
-                            .put("vision", inst.vision)
-                            .put("gpu", inst.gpu)
-                            .put("ctx", 4096)
-                            .put("reasoning", true)
-                            .put("web_search", true)),
-                )
+                arr.put(modelJson(inst, created))
             }
         return JSONObject().put("object", "list").put("data", arr)
     }
 
-    private fun model(id: String): JSONObject? {
-        val inst = ServerManager.instances.value.firstOrNull { it.alias.equals(id, true) } ?: return null
+    /** 单个模型的元数据：别名、端口 + locallm.* 能力与缺失参数（量化/参数量/体积/视觉/可训练） */
+    private fun modelJson(inst: ServerManager.Instance, created: Long): JSONObject {
+        val bytes = inst.model.length()
         return JSONObject()
             .put("id", inst.alias)
             .put("object", "model")
-            .put("created", System.currentTimeMillis() / 1000)
+            .put("created", created)
             .put("owned_by", "locallm")
             .put("root", inst.model.name)
             .put("port", inst.port)
-            .put("locallm", JSONObject()
-                .put("vision", inst.vision)
-                .put("gpu", inst.gpu)
-                .put("ctx", 4096)
-                .put("reasoning", true)
-                .put("web_search", true))
+            .put(
+                "locallm",
+                JSONObject()
+                    .put("vision", inst.vision)
+                    .put("gpu", inst.gpu)
+                    .put("backend", if (inst.gpu) "vulkan" else "cpu")
+                    .put("ctx", DEFAULT_CTX)
+                    .put("quant", ModelMeta.quant(inst.model.name))
+                    .put("params", ModelMeta.params(inst.model.name))
+                    .put("size_bytes", bytes)
+                    .put("size", ModelMeta.sizeLabel(bytes))
+                    .put("trainable", ModelMeta.trainable(inst.model.name))
+                    .put("reasoning", true)
+                    .put("web_search", true),
+            )
+    }
+
+    private fun model(id: String): JSONObject? {
+        val inst = ServerManager.instances.value.firstOrNull { it.alias.equals(id, true) } ?: return null
+        return modelJson(inst, System.currentTimeMillis() / 1000)
     }
 
     private fun health(): JSONObject = JSONObject()

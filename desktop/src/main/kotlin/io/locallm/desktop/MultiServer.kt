@@ -176,6 +176,9 @@ object MultiServer {
         } ?: all.singleOrNull()?.takeIf { Engine.models().size <= 1 }
     }
 
+    /** 这个模型配了 mmproj 才算能看图（模型页展示用） */
+    fun hasVision(model: File): Boolean = mmprojFor(model) != null
+
     @Synchronized
     fun stop(inst: Instance) {
         inst.stopping = true

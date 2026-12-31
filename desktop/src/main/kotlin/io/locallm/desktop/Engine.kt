@@ -113,8 +113,27 @@ object Engine {
         return parts.joinToString("-").lowercase().take(32).ifBlank { base.lowercase().take(32) }
     }
 
-    /** 视觉投影文件（mmproj-*.gguf）只是附属文件，不能当对话模型 */
-    fun isChatModel(f: File): Boolean =
+    private val quantRe = Regex(
+        """(?i)(?:^|[-_.])((?:i?q\d+(?:_[a-z0-9]+)+)|f16|f32|bf16)(?=[-_.]|$)""",
+    )
+    private val paramsRe = Regex("""(?i)(\d+(?:\.\d+)?)b(?![a-z0-9])""")
+
+    /** 文件名里的量化标签（Q4_K_M / Q8_0 / F16 …），没有返回空串 */
+    fun quantOf(name: String): String = quantRe.find(name)?.groupValues?.get(1)?.uppercase() ?: ""
+
+    /** 文件名里的参数量（0.5B / 7B / 1.5B），没有返回空串 */
+    fun paramsOf(name: String): String =
+        paramsRe.findAll(name).lastOrNull()?.groupValues?.get(1)?.let { "${it}B" } ?: ""
+
+    fun sizeLabel(bytes: Long): String {
+        val mb = bytes / 1048576.0
+        return if (mb >= 1024) String.format("%.2f GB", mb / 1024) else String.format("%.0f MB", mb)
+    }
+
+    /** 只有 F32 全精度权重能直接微调，量化模型只能推理 */
+    fun trainableOf(name: String): Boolean = quantOf(name) == "F32"
+
+    /** 视觉投影文件（mmproj-*.gguf）只是附属文件，不能当对话模型 */    fun isChatModel(f: File): Boolean =
         f.name.endsWith(".gguf", ignoreCase = true) && !f.name.startsWith("mmproj-")
 
     fun models(): List<File> =

@@ -151,8 +151,11 @@ object DesktopGateway {
         if (inst == null) {
             writeJson(
                 out, 404,
-                err("model '$wanted' is not running; available: ${list.joinToString(", ") { it.alias }}", "invalid_request_error")
-                    .put("code", "model_not_found"),
+                err(
+                    "model '$wanted' is not running; available: ${list.joinToString(", ") { it.alias }}",
+                    "invalid_request_error",
+                    code = "model_not_found",
+                ),
             )
             return
         }
@@ -378,8 +381,11 @@ object DesktopGateway {
         return bearer == key || headers["x-api-key"]?.trim() == key
     }
 
-    private fun err(message: String, type: String): JSONObject =
-        JSONObject().put("error", JSONObject().put("message", message).put("type", type))
+    private fun err(message: String, type: String, code: String? = null): JSONObject {
+        val e = JSONObject().put("message", message).put("type", type)
+        if (code != null) e.put("code", code)
+        return JSONObject().put("error", e)
+    }
 
     private fun common(sb: StringBuilder) {
         sb.append("Access-Control-Allow-Origin: *\r\n")

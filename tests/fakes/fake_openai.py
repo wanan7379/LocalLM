@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""测试替身：一个最小的 OpenAI 兼容服务，用来验证客户端（iOS / 鸿蒙等）发的请求。
+
+与 llama_server.py 的差别：这里的重点是“记录客户端发了什么”。
+- 回复的 content 是请求本身（JSON 字符串），客户端测试可以直接断言字段
+- 每个请求同时写一行到 $REQUEST_LOG（jsonl），便于外部脚本检查头与查询参数
+"""
+import json
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ARGS = sys.argv[1:]
+PORT = int(ARGS[ARGS.index("--port") + 1]) if "--port" in ARGS else 18099
+LOG = os.environ.get("REQUEST_LOG", "")
+
+
+def record(entry):
+    if not LOG:
+        return
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, code, obj):
+        data = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def do_GET(self):
+        record({"method": "GET", "path": self.path, "auth": self.headers.get("Authorization")})
+        if self.path.endswith("/models"):
+            self._json(200, {"object": "list", "data": [{"id": "alpha"}, {"id": "beta"}]})
+            return
+        self._json(404, {"error": {"message": "not found"}})
+
+    def do_POST(self):
+        raw = self._body()
+        ctype = self.headers.get("Content-Type") or ""
+        entry = {
+            "method": "POST",
+            "path": self.path,
+            "auth": self.headers.get("Authorization"),
+            "content_type": ctype,
+            "size": len(raw),
+        }
+        try:
+            body = json.loads(raw) if raw and "json" in ctype else {}
+        except json.JSONDecodeError:
+            body = {}
+        if body:
+            entry["body"] = body
+        record(entry)
+
+        if "audio/transcriptions" in self.path:
+            self._json(200, {"text": "这是转写文本"})
+            return
+        if "chat/completions" in self.path:
+            echo = {
+                "path": self.path,
+                "model": body.get("model"),
+                "messages": body.get("messages"),
+                "thinking": body.get("chat_template_kwargs"),
+                "reasoning_format": body.get("reasoning_format"),
+                "web_search": body.get("web_search"),
+                "stream": body.get("stream"),
+                "auth": self.headers.get("Authorization"),
+            }
+            self._json(200, {"choices": [{"index": 0, "message": {
+                "role": "assistant",
+                "content": json.dumps(echo, ensure_ascii=False),
+                "reasoning_content": "想一想",
+            }}]})
+            return
+        self._json(404, {"error": {"message": "not found"}})
+
+
+if __name__ == "__main__":
+    print(f"[fake openai] port={PORT} log={LOG or '-'}", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

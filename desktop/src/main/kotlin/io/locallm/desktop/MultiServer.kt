@@ -161,7 +161,8 @@ object MultiServer {
 
     /**
      * 视觉投影文件：按模型名配对（`mmproj-SmolVLM2-2.2B-Instruct-*.gguf` 配 `SmolVLM2-2.2B-Instruct-*.gguf`），
-     * 名字对不上时只有唯一一个 mmproj 才回退使用，避免多模型时错配。
+     * 名字对不上时只有「目录里只有一个对话模型」才回退使用唯一一个 mmproj，
+     * 否则多实例时会把视觉投影错配给纯文本模型，然后连图片一起发过去。
      */
     private fun mmprojFor(model: File): File? {
         val all = Engine.modelsDir.listFiles { f ->
@@ -172,7 +173,7 @@ object MultiServer {
         return all.firstOrNull { f ->
             val tag = f.name.removePrefix("mmproj-").removeSuffix(".gguf").lowercase()
             stem.startsWith(tag) || tag.startsWith(stem)
-        } ?: all.singleOrNull()
+        } ?: all.singleOrNull()?.takeIf { Engine.models().size <= 1 }
     }
 
     @Synchronized

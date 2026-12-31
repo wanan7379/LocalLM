@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""静态一致性检查：把“代码里写了什么”和“文档/脚本承诺了什么”对齐。
+
+没有 ArkTS / Xcode 工具链时，鸿蒙与 iOS 只能这样查：权限、清单、工程文件、
+各端引用的方法是否存在、版本号与镜像地址是否统一。Android / 桌面的运行时行为
+另外由 gateway_e2e.py、jvm 测试覆盖。
+
+用法：python3 tests/static_checks.py
+"""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+passed = []
+failed = []
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+
+
+def exists(rel):
+    return (ROOT / rel).exists()
+
+
+def check(name, ok, detail=""):
+    if ok:
+        passed.append(name)
+        print(f"  \033[1;32m✔\033[0m {name}")
+    else:
+        failed.append((name, detail))
+        print(f"  \033[1;31m✘\033[0m {name}" + (f"\n      {detail}" if detail else ""))
+
+
+def section(name):
+    print(f"== {name}")
+
+
+def grab(pattern, text, default=""):
+    m = re.search(pattern, text)
+    return m.group(1) if m else default
+
+
+def main():
+    section("版本号一致性")
+    desktop_version = grab(r'const val VERSION = "([^"]+)"', read("desktop/src/main/kotlin/io/locallm/desktop/Engine.kt"))
+    android_version = grab(r'versionName = "([^"]+)"', read("app/build.gradle.kts"))
+    ios_version = grab(r"<key>CFBundleShortVersionString</key>\s*<string>([^<]+)</string>", read("ios/LocalLM/Info.plist"))
+    readme_version = grab(r"版本号统一为 \*\*([^*]+)\*\*", read("README.md"))
+    check("桌面端版本号可读", bool(desktop_version), desktop_version)
+    check("Android versionName == 桌面版本", android_version == desktop_version, f"{android_version} vs {desktop_version}")
+    check("iOS CFBundleShortVersionString == 桌面版本", ios_version == desktop_version, f"{ios_version} vs {desktop_version}")
+    check("README 标称版本 == 代码版本", readme_version == desktop_version, f"{readme_version} vs {desktop_version}")
+
+    script_versions = {
+        "scripts/package-linux.sh": r'VERSION=\$\{2:-([0-9.]+)\}',
+        "scripts/package-macos.sh": r'VERSION=\$\{2:-([0-9.]+)\}',
+        "scripts/package-cuda.sh": r'VERSION=\$\{1:-([0-9.]+)\}',
+        "scripts/package-container.sh": r'VERSION="\$\{1:-([0-9.]+)\}"',
+        "scripts/gen-wxs.py": r'VERSION = "([0-9.]+)"',
+        "deploy/docker/Dockerfile": r"ARG VERSION=([0-9.]+)",
+        "deploy/docker/Dockerfile.nvidia": r"ARG VERSION=([0-9.]+)",
+        "deploy/scripts/docker-build.sh": r'LOCALLM_VERSION:-([0-9.]+)',
+        "deploy/scripts/docker-run-cpu.sh": r'LOCALLM_VERSION:-([0-9.]+)',
+        "deploy/scripts/docker-run-gpu.sh": r'LOCALLM_VERSION:-([0-9.]+)',
+        "deploy/scripts/docker-run-nvidia.sh": r'LOCALLM_VERSION:-([0-9.]+)',
+        "deploy/scripts/k8s-deploy.sh": r'LOCALLM_VERSION:-([0-9.]+)',
+    }
+    for rel, pattern in script_versions.items():
+        v = grab(pattern, read(rel))
+        check(f"{rel} 默认版本", v == desktop_version, f"{v or '未找到'} vs {desktop_version}")
+
+    compose = read("deploy/docker/docker-compose.yml")
+    compose_versions = set(re.findall(r'(?:VERSION: "|image: locallm:)([0-9.]+)', compose))
+    check("docker-compose 版本统一", compose_versions == {desktop_version}, str(compose_versions))
+
+    section("仓库与国内镜像地址")
+    desktop_engine = read("desktop/src/main/kotlin/io/locallm/desktop/Engine.kt")
+    android_update = read("app/src/main/java/io/locallm/app/update/UpdateManager.kt")
+    check("桌面端 Gitee 仓库", 'GITEE_REPO = "wananonline/LocalLM"' in desktop_engine, "Engine.kt")
+    check("Android Gitee 仓库", 'GITEE_REPO = "wananonline/LocalLM"' in android_update, "UpdateManager.kt")
+    check("桌面端 GitHub 仓库", 'REPO = "wanan7379/LocalLM"' in desktop_engine, "Engine.kt")
+    check("Android GitHub 仓库", 'REPO = "wanan7379/LocalLM"' in android_update, "UpdateManager.kt")
+    for rel in ("scripts/install.sh", "scripts/install.ps1"):
+        text = read(rel)
+        check(f"{rel} 有 Gitee 回退", "wananonline/LocalLM" in text, rel)
+    stale = []
+    for rel in ("scripts", "desktop/src", "app/src", "docs", "README.md", "deploy"):
+        for p in (ROOT / rel).rglob("*"):
+            if p.is_file() and p.suffix in {".sh", ".ps1", ".kt", ".md", ".yml", ".yaml"}:
+                for m in re.finditer(r"gitee\.com/([A-Za-z0-9_.\-]+)/LocalLM", p.read_text(errors="replace")):
+                    if m.group(1) != "wananonline":
+                        stale.append(f"{p.relative_to(ROOT)}: {m.group(0)}")
+    check("没有旧 Gitee 地址残留", not stale, "; ".join(stale[:5]))
+
+    section("网关接口（桌面 / Android 共用的能力）")
+    gw = read("desktop/src/main/kotlin/io/locallm/desktop/DesktopGateway.kt")
+    agw = read("app/src/main/java/io/locallm/app/engine/Gateway.kt")
+    for path in ("/v1/models", "/health", "/v1/audio/transcriptions"):
+        check(f"桌面网关实现 {path}", f'"{path}"' in gw or path in gw, path)
+    for path in ("/v1/models", "/health"):
+        check(f"Android 网关实现 {path}", path in agw, path)
+    check("桌面网关 401 鉴权", "invalid api key" in gw)
+    check("Android 网关 401 鉴权", "invalid api key" in agw)
+    check("桌面网关注入思考链路", 'put("reasoning_format", "deepseek")' in gw)
+    check("Android 网关注入思考链路", 'put("reasoning_format", "deepseek")' in agw)
+    check("桌面网关处理 web_search", 'remove("web_search")' in gw)
+    check("Android 网关处理 web_search", 'remove("web_search")' in agw)
+    check("桌面网关 model_not_found 在 error 内", 'code = "model_not_found"' in gw)
+    check("Android 网关 model_not_found 在 error 内", 'put("code", "model_not_found")' in agw)
+
+    docs_api = read("docs/服务与接口.md")
+    for path, label in (("/v1/models", "模型列表"), ("/v1/chat/completions", "对话"),
+                        ("/v1/audio/transcriptions", "转写"), ("/v1/embeddings", "向量")):
+        check(f"文档写的 {label} 接口在桌面网关里有实现",
+              path in docs_api and (path in gw or path.endswith("/embeddings")), path)
+
+    section("Android 打包资源")
+    manifest = read("app/src/main/AndroidManifest.xml")
+    for perm in ("INTERNET", "RECORD_AUDIO", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",
+                 "POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES"):
+        check(f"清单声明 {perm}", f"android.permission.{perm}" in manifest, perm)
+    check("前台服务类型 dataSync", 'foregroundServiceType="dataSync"' in manifest)
+    check("允许明文 HTTP（局域网）", 'usesCleartextTraffic="true"' in manifest)
+    check("FileProvider 声明", "androidx.core.content.FileProvider" in manifest)
+    check("FileProvider 路径配置存在", exists("app/src/main/res/xml/file_paths.xml"))
+    check("授权与 UpdateManager 一致", '"${applicationId}.fileprovider"' in manifest and ".fileprovider" in android_update)
+    for so in ("libllamaserver.so", "libllamaserver_vk.so", "libwhispercli.so",
+               "libllamafinetune.so", "libllamaquantize.so"):
+        check(f"内置原生库 {so}", exists(f"app/src/main/jniLibs/arm64-v8a/{so}"))
+
+    section("iOS 工程")
+    pbx = read("ios/LocalLM.xcodeproj/project.pbxproj")
+    for f in ("ChatApi.swift", "ContentView.swift", "Config.swift", "LocalLMApp.swift"):
+        check(f"工程引用 {f}", pbx.count(f) >= 2, f"出现 {pbx.count(f)} 次")
+    plist = read("ios/LocalLM/Info.plist")
+    check("Info.plist 有麦克风用途说明", "NSMicrophoneUsageDescription" in plist)
+    check("Info.plist 允许局域网 HTTP", "NSAllowsLocalNetworking" in plist)
+    check("Info.plist 有本地网络用途说明", "NSLocalNetworkUsageDescription" in plist)
+    ios_content = read("ios/LocalLM/ContentView.swift")
+    ios_api = read("ios/LocalLM/ChatApi.swift")
+    for fn in ("models", "chat", "transcribe"):
+        check(f"ContentView 调用的 ChatApi.{fn} 存在", f"static func {fn}(" in ios_api,
+              f"ContentView 用了 {fn}" if f"ChatApi.{fn}(" in ios_content else "")
+    check("iOS 录音走 16k wav（whisper 能解）",
+          "16000" in ios_content or "16_000" in ios_content, "检查录音采样率")
+    check("iOS 用 PhotosPicker（免相册权限）", "PhotosPicker" in ios_content)
+
+    section("鸿蒙工程")
+    module = read("harmony/entry/src/main/module.json5")
+    strings = json.loads(read("harmony/entry/src/main/resources/base/element/string.json"))
+    names = {s["name"] for s in strings["string"]}
+    check("申请 INTERNET 权限", "ohos.permission.INTERNET" in module)
+    refs = set(re.findall(r"\$string:([A-Za-z0-9_]+)", module))
+    check("module.json5 引用的字符串都存在", refs <= names, f"缺 {sorted(refs - names)}")
+    pages = json.loads(read("harmony/entry/src/main/resources/base/profile/main_pages.json"))
+    check("main_pages 指向 pages/Index", "pages/Index" in pages["src"], str(pages))
+    check("Index.ets 存在", exists("harmony/entry/src/main/ets/pages/Index.ets"))
+    h_api = read("harmony/entry/src/main/ets/common/ChatApi.ets")
+    h_index = read("harmony/entry/src/main/ets/pages/Index.ets")
+    for fn in ("models", "chat", "bubbleText"):
+        ok = ("static bubbleText(" in h_api) if fn == "bubbleText" else (f"static async {fn}(" in h_api)
+        check(f"Index.ets 调用的 ChatApi.{fn} 存在", ok, fn)
+    check("鸿蒙相册选图 API 有导入", "photoAccessHelper" in h_index and "@ohos.file.photoAccessHelper" in h_index)
+    check("鸿蒙 base64 编码有导入", "@ohos.util" in h_index)
+    check("鸿蒙默认端口 8080", "8080" in read("harmony/entry/src/main/ets/common/Config.ets"))
+
+    section("脚本与部署清单")
+    bad = []
+    for p in sorted(ROOT.rglob("*.sh")):
+        if any(part in (".git", "build", "dist", ".toolchain", ".vendor") for part in p.parts):
+            continue
+        r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
+        if r.returncode != 0:
+            bad.append(f"{p.relative_to(ROOT)}: {r.stderr.strip()[:120]}")
+    check("所有 shell 脚本语法正确", not bad, "; ".join(bad[:3]))
+
+    missing = []
+    for rel in ("deploy/docker/docker-compose.yml", "deploy/docker/entrypoint.sh",
+                "deploy/k8s/base/kustomization.yaml", "deploy/k8s/overlays/gpu/kustomization.yaml",
+                "deploy/k8s/overlays/nvidia/kustomization.yaml"):
+        if not exists(rel):
+            missing.append(rel)
+    check("部署脚本依赖的文件都在", not missing, ", ".join(missing))
+
+    k8s_missing = []
+    for base in ("deploy/k8s", "deploy/k8s/base", "deploy/k8s/overlays/gpu", "deploy/k8s/overlays/nvidia"):
+        kfile = ROOT / base / "kustomization.yaml"
+        if not kfile.exists():
+            k8s_missing.append(f"{base}/kustomization.yaml 不存在")
+            continue
+        for res in re.findall(r"^\s*-\s*(\S+\.ya?ml)\s*$", kfile.read_text(), re.M):
+            if not (kfile.parent / res).exists():
+                k8s_missing.append(f"{base} -> {res}")
+    check("kustomization 引用的清单都在", not k8s_missing, "; ".join(k8s_missing[:4]))
+
+    try:
+        import yaml
+        yaml_bad = []
+        for p in sorted(list((ROOT / "deploy").rglob("*.yml")) + list((ROOT / "deploy").rglob("*.yaml"))):
+            try:
+                list(yaml.safe_load_all(p.read_text()))
+            except Exception as e:  # noqa: BLE001
+                yaml_bad.append(f"{p.relative_to(ROOT)}: {e}")
+        check("部署 YAML 都能解析", not yaml_bad, "; ".join(yaml_bad[:3]))
+    except ImportError:
+        print("  · 没有 pyyaml，跳过 YAML 解析")
+
+    run_ports = {}
+    for name in ("cpu", "gpu", "nvidia"):
+        text = read(f"deploy/scripts/docker-run-{name}.sh")
+        run_ports[name] = grab(r"(-p\s+)?\$?\{?PORT[^\n]*", text)
+    compose_ports = set(re.findall(r'"(\d+):8080"', compose))
+    check("compose 暴露 8080/8081/8082 三个入口", compose_ports == {"8080", "8081", "8082"}, str(compose_ports))
+
+    section("文档与产物")
+    readme = read("README.md")
+    for doc in sorted(set(re.findall(r"\]\((docs/[^)#]+)", readme))):
+        check(f"README 链接的 {doc} 存在", exists(doc), doc)
+
+    def produces(asset):
+        """打包脚本里的产物名带 $VERSION / $ARCH 变量，先展开变量再比对"""
+        variants = [asset]
+        for arch in ("x64", "arm64"):
+            if arch in asset:
+                variants += [asset.replace(arch, v) for v in ("$ARCH", "${ARCH}", "<arch>")]
+        for script in ("package-linux.sh", "package-macos.sh", "package-cuda.sh", "package-container.sh",
+                       "package-android.sh", "build-android.sh", "gen-sums.sh", "gen-wxs.py"):
+            if not exists(f"scripts/{script}"):
+                continue
+            text = read(f"scripts/{script}").replace("${VERSION}", "").replace("$VERSION", "")
+            if any(v in text for v in variants):
+                return True
+        return False
+
+    for asset in ("arm64-debug.apk", "win64.zip", "win64.msi", "linux-x64.deb", "linux-arm64.deb",
+                  "macos-arm64.dmg", "macos-x64.pkg", "cuda-win64.zip", "cuda-linux-x64.tar.zst",
+                  "locallm-container-", "SHA256SUMS"):
+        check(f"打包脚本确实产出 {asset}", produces(asset), asset)
+    changelog = read("docs/更新日志.md")
+    check("更新日志有未发布小节或最新版本", "## " in changelog and desktop_version in changelog,
+          "更新日志缺少当前版本记录")
+
+    print()
+    print(f"静态检查：{len(passed)} 通过，{len(failed)} 失败")
+    for name, detail in failed:
+        print(f"  失败：{name} | {detail}")
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

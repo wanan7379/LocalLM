@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""网关端到端测试：跑真实的 ServerMain（容器/无界面入口），只把 llama-server
+和 whisper-cli 换成测试替身，验证各端共用的那套 HTTP 能力是否正常：
+
+- /health、/v1/models（别名、视觉、ctx、gpu 元数据）
+- /v1/chat/completions：鉴权、按 model 路由、别名重写、思考链路注入、
+  联网搜索字段剥离与上下文注入、SSE 透传
+- /v1/audio/transcriptions：multipart 与裸 body、text/json 两种格式、whisper 参数
+- CORS / OPTIONS、未知模型 404、无模型 503
+
+用法：python3 tests/gateway_e2e.py [-v]
+需要先有可运行的桌面 jar（desktop/build/libs/LocalLM-*.jar），
+也可用 LOCALLM_JAR 指定路径。
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import http.client
+import urllib.parse
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FAKES = Path(__file__).resolve().parent / "fakes"
+VERBOSE = "-v" in sys.argv
+KEY = "test-key-123"
+
+passed = []
+failed = []
+
+
+def check(name, ok, detail=""):
+    if ok:
+        passed.append(name)
+        print(f"  \033[1;32m✔\033[0m {name}")
+    else:
+        failed.append((name, detail))
+        print(f"  \033[1;31m✘\033[0m {name}" + (f"\n      {detail}" if detail else ""))
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def find_jar():
+    if os.environ.get("LOCALLM_JAR"):
+        return Path(os.environ["LOCALLM_JAR"])
+    for pattern in ("LocalLM-linux-x64.jar", "LocalLM-linux.jar", "LocalLM-*.jar"):
+        for p in (ROOT / "desktop" / "build" / "libs").glob(pattern):
+            if "win" in p.name or "macos" in p.name:
+                continue
+            return p
+    return None
+
+
+def req(port, method, path, body=None, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    h = dict(headers or {})
+    if body is not None and "Content-Type" not in h:
+        h["Content-Type"] = "application/json"
+    data = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode()
+    conn.request(method, path, body=data, headers=h)
+    r = conn.getresponse()
+    payload = r.read()
+    info = {"status": r.status, "headers": dict(r.getheaders()), "raw": payload}
+    info["text"] = payload.decode("utf-8", "replace")
+    try:
+        info["json"] = json.loads(payload) if payload else {}
+    except json.JSONDecodeError:
+        info["json"] = {}
+    conn.close()
+    return info
+
+
+def chat(port, model, stream=False, extra=None, key=KEY):
+    body = {"model": model, "messages": [{"role": "user", "content": "你好"}], "stream": stream}
+    body.update(extra or {})
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    return req(port, "POST", "/v1/chat/completions", body, headers)
+
+
+def echo_of(text):
+    """从回复里取出假后端回显的请求（SSE 时取最后一个 content 分片）"""
+    if text.lstrip().startswith("data:"):
+        for line in text.splitlines():
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                continue
+            try:
+                obj = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            content = (obj.get("choices") or [{}])[0].get("delta", {}).get("content")
+            if content:
+                return json.loads(content)
+        return {}
+    try:
+        obj = json.loads(text)
+        return json.loads(obj["choices"][0]["message"]["content"])
+    except Exception:
+        return {}
+
+
+def multipart(fields, files):
+    boundary = "----locallmtest"
+    out = b""
+    for k, v in fields.items():
+        out += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode()
+    for k, (name, data) in files.items():
+        out += (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"{name}\"\r\n"
+            f"Content-Type: application/octet-stream\r\n\r\n"
+        ).encode() + data + b"\r\n"
+    out += f"--{boundary}--\r\n".encode()
+    return out, f"multipart/form-data; boundary={boundary}"
+
+
+def main():
+    # LOCALLM_CLASSPATH 用于只重编译了改动类的情况（把补丁目录排在 jar 前面）
+    classpath = os.environ.get("LOCALLM_CLASSPATH")
+    if not classpath:
+        jar = find_jar()
+        if not jar or not jar.exists():
+            print("找不到桌面 jar（desktop/build/libs/LocalLM-linux-*.jar），先构建再跑；或用 LOCALLM_JAR / LOCALLM_CLASSPATH 指定")
+            return 2
+        classpath = str(jar)
+
+    work = Path(tempfile.mkdtemp(prefix="locallm-e2e-"))
+    (work / "bin").mkdir()
+    (work / "models").mkdir()
+    (work / "logs").mkdir()
+
+    for src, dst in ((FAKES / "llama_server.py", "llama-server"), (FAKES / "whisper_cli.py", "whisper-cli")):
+        target = work / "bin" / dst
+        shutil.copy(src, target)
+        target.chmod(0o755)
+    for name in ("fake-alpha.gguf", "fake-beta.gguf", "mmproj-fake-alpha.gguf", "ggml-tiny.bin"):
+        (work / "models" / name).write_bytes(b"GGUF" + name.encode())
+
+    port = free_port()
+    whisper_log = work / "whisper.log"
+    env = dict(os.environ)
+    env.update({
+        "LOCALLM_PORT": str(port),
+        "LOCALLM_API_KEY": KEY,
+        "LOCALLM_MODELS": "alpha=fake-alpha.gguf,beta=fake-beta.gguf",
+        "LOCALLM_CTX": "2048",
+        "WHISPER_LOG": str(whisper_log),
+    })
+    log = open(work / "server.out", "wb")
+    proc = subprocess.Popen(
+        ["java", "-Xmx512m", "-Djava.awt.headless=true", f"-Dlocallm.home={work}",
+         "-cp", classpath, "io.locallm.desktop.ServerMain"],
+        cwd=str(work), env=env, stdout=log, stderr=subprocess.STDOUT,
+    )
+
+    base = f"http://127.0.0.1:{port}"
+    try:
+        ready = False
+        for _ in range(120):
+            if proc.poll() is not None:
+                break
+            try:
+                if req(port, "GET", "/health")["status"] == 200:
+                    models = req(port, "GET", "/v1/models")
+                    if len((models.get("json") or {}).get("data") or []) >= 2:
+                        ready = True
+                        break
+            except OSError:
+                pass
+            time.sleep(0.5)
+        if not ready:
+            print("网关没起来，日志：")
+            print((work / "server.out").read_text(errors="replace")[-3000:])
+            return 2
+
+        print("== 健康检查与模型列表")
+        h = req(port, "GET", "/health")
+        check("/health 返回 ok", h["status"] == 200 and h["json"].get("status") == "ok", h["text"][:200])
+        check("/health 带模型数", h["json"].get("models") == 2, h["text"][:200])
+
+        m = req(port, "GET", "/v1/models")
+        data = (m.get("json") or {}).get("data") or []
+        ids = sorted(d.get("id") for d in data)
+        check("/v1/models 免鉴权可读", m["status"] == 200, m["text"][:200])
+        check("/v1/models 列出两个别名", ids == ["alpha", "beta"], str(ids))
+        by_id = {d["id"]: d for d in data}
+        check("视觉模型标记（mmproj 配对）", by_id.get("alpha", {}).get("locallm", {}).get("vision") is True,
+              json.dumps(by_id.get("alpha", {}), ensure_ascii=False)[:300])
+        check("非视觉模型不误标", by_id.get("beta", {}).get("locallm", {}).get("vision") is False,
+              json.dumps(by_id.get("beta", {}), ensure_ascii=False)[:300])
+        check("/v1/models 带 ctx", by_id.get("alpha", {}).get("locallm", {}).get("ctx") == 2048,
+              json.dumps(by_id.get("alpha", {}), ensure_ascii=False)[:200])
+        check("/v1/models 声明思考与搜索",
+              all(by_id[a]["locallm"].get("reasoning") and by_id[a]["locallm"].get("web_search") for a in ids))
+        check("实例端口各不相同", len({d.get("port") for d in data}) == 2, str([d.get("port") for d in data]))
+
+        root = req(port, "GET", "/")
+        eps = (root.get("json") or {}).get("endpoints") or []
+        check("根路径给出接口清单", root["status"] == 200 and "/v1/audio/transcriptions" in eps, root["text"][:300])
+
+        print("== 鉴权")
+        no_key = chat(port, "alpha", key=None)
+        check("缺 API Key 被拒 401", no_key["status"] == 401, no_key["text"][:200])
+        wrong = req(port, "POST", "/v1/chat/completions",
+                    {"model": "alpha", "messages": []}, {"Authorization": "Bearer wrong"})
+        check("错误 API Key 被拒 401", wrong["status"] == 401, wrong["text"][:200])
+
+        print("== 路由与请求改写")
+        a = chat(port, "alpha")
+        ea = echo_of(a["text"])
+        check("按 model 路由到 alpha", a["status"] == 200 and ea.get("alias") == "alpha",
+              f'{a["status"]} {ea}')
+        b = chat(port, "beta")
+        eb = echo_of(b["text"])
+        check("按 model 路由到 beta", eb.get("alias") == "beta", str(eb)[:300])
+        check("模型名改写为实例别名", eb.get("model") == "beta", str(eb.get("model")))
+        check("思考链路默认开启", (eb.get("thinking") or {}).get("enable_thinking") is True, str(eb.get("thinking")))
+        check("reasoning_format=deepseek", eb.get("reasoning_format") == "deepseek", str(eb.get("reasoning_format")))
+        check("API Key 转发给后端", eb.get("auth") == f"Bearer {KEY}", str(eb.get("auth")))
+        check("用户消息原样转发",
+              (eb.get("messages") or [{}])[-1].get("content") == "你好", str(eb.get("messages"))[:300])
+
+        local = echo_of(chat(port, "local")["text"])
+        check("model=local 落到第一个实例", local.get("alias") == "alpha", str(local)[:200])
+
+        nf = chat(port, "不存在")
+        check("未知模型 404 + model_not_found",
+              nf["status"] == 404 and (nf["json"].get("error") or {}).get("code") == "model_not_found",
+              nf["text"][:300])
+
+        print("== 流式透传")
+        s = chat(port, "alpha", stream=True)
+        check("SSE 状态 200", s["status"] == 200, str(s["status"]))
+        check("SSE 使用 chunked", (s["headers"].get("Transfer-Encoding") or "").lower() == "chunked",
+              str(s["headers"]))
+        check("SSE 含 reasoning_content 分片", '"reasoning_content"' in s["text"], s["text"][:200])
+        check("SSE 以 [DONE] 收尾", "[DONE]" in s["text"], s["text"][-120:])
+        check("SSE 内容可解析", echo_of(s["text"]).get("alias") == "alpha", s["text"][:300])
+
+        print("== 联网搜索")
+        ws = chat(port, "alpha", extra={"web_search": True})
+        ews = echo_of(ws["text"])
+        check("web_search 字段不转发给模型", ews.get("web_search") is None and not ews.get("web_search_variants"),
+              str(ews)[:300])
+        msgs = ews.get("messages") or []
+        if len(msgs) > 1 and (msgs[0] or {}).get("role") == "system":
+            check("搜索上下文注入为 system 消息", "搜索" in (msgs[0].get("content") or "") or len(msgs[0]["content"]) > 20,
+                  (msgs[0].get("content") or "")[:200])
+        else:
+            print("  · 搜索没拿到结果（网络受限），跳过注入断言")
+        plain = chat(port, "alpha")
+        check("不带 web_search 时不注入 system", len(echo_of(plain["text"]).get("messages") or []) == 1,
+              str(echo_of(plain["text"]).get("messages"))[:200])
+
+        print("== CORS")
+        opt = req(port, "OPTIONS", "/v1/chat/completions", headers={"Origin": "http://x"})
+        check("OPTIONS 返回 204", opt["status"] == 204, str(opt["status"]))
+        check("CORS 放行任意来源",
+              opt["headers"].get("Access-Control-Allow-Origin") == "*", str(opt["headers"]))
+        check("CORS 允许 Authorization",
+              "authorization" in (opt["headers"].get("Access-Control-Allow-Headers") or "").lower(),
+              str(opt["headers"]))
+
+        print("== 语音转写")
+        audio = b"RIFF" + b"\x00" * 200 + b"WAVEfmt "
+        body, ctype = multipart({"language": "zh", "response_format": "json"}, {"file": ("a.wav", audio)})
+        t = req(port, "POST", "/v1/audio/transcriptions", body,
+                {"Content-Type": ctype, "Authorization": f"Bearer {KEY}"})
+        text = (t.get("json") or {}).get("text") or ""
+        check("multipart 转写返回 text", t["status"] == 200 and "本地模型转写结果" in text,
+              f'{t["status"]} {t["text"][:300]}')
+        check("日志噪声被过滤", "whisper_init" not in text and "decode_time" not in text and "[00:00" not in text,
+              text[:300])
+        check("whisper 收到 language=zh", whisper_log.exists() and '"zh"' in whisper_log.read_text(), "no whisper.log")
+
+        r = req(port, "POST", "/v1/audio/transcriptions?response_format=text&language=en", audio,
+                {"Content-Type": "application/octet-stream", "Authorization": f"Bearer {KEY}"})
+        check("裸 body + response_format=text 返回纯文本",
+              r["status"] == 200 and "本地模型转写结果" in r["text"]
+              and "text/plain" in (r["headers"].get("Content-Type") or ""), f'{r["status"]} {r["text"][:200]}')
+        args = json.loads(whisper_log.read_text().splitlines()[-1])
+        check("whisper 参数跟随 language=en", "-l" in args and args[args.index("-l") + 1] == "en", str(args))
+
+        empty = req(port, "POST", "/v1/audio/transcriptions", b"",
+                    {"Content-Type": "application/octet-stream", "Authorization": f"Bearer {KEY}"})
+        check("空音频 400", empty["status"] == 400, str(empty["status"]))
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        log.close()
+        if VERBOSE:
+            print("\n--- 服务端日志 ---")
+            print((work / "server.out").read_text(errors="replace")[-4000:])
+        shutil.rmtree(work, ignore_errors=True)
+
+    print(f"\n网关端到端：{len(passed)} 通过，{len(failed)} 失败")
+    for name, detail in failed:
+        print(f"  失败：{name} | {detail}")
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

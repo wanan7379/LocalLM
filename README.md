@@ -151,6 +151,8 @@ deploy/
 harmony/                      HarmonyOS NEXT 客户端（ArkTS + Stage）
 ios/                          iOS 客户端（SwiftUI + Xcode 工程）
 signing/                      各端统一签名材料
+tests/                        分层测试（静态一致性 / 网关端到端 / 各端逻辑 / 发布检查），
+                              跑法见「构建与打包」的测试小节
 docs/                         安装、服务、容器、模型、构建、FAQ、更新日志
 scripts/                      原生库构建、MSI / Linux / macOS / 容器 / CUDA 加速包打包、安装脚本、Gitee 镜像
 ```

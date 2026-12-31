@@ -1,7 +1,7 @@
 # LocalLM
 
 在手机和电脑上跑本地大模型：Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，
-聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.6**。模型权重、会话、训练数据都在本机，不经过云端。
+聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.7**。模型权重、会话、训练数据都在本机，不经过云端。
 
 - 推理内核：`llama.cpp`（CUDA / Vulkan / Metal / CPU）
 - 语音转写：`whisper.cpp`（macOS 改用 Voxtral 音频模型）
@@ -10,6 +10,9 @@
 - 容器部署：Docker / Kubernetes，CPU、Vulkan、NVIDIA CUDA 三套脚本
 - 国内镜像：GitHub 不通时自动回落到 Gitee Releases（代码、安装包、自动更新）
 - 思考链路、联网搜索、图片/语音输入、端上微调、自动更新
+- 聚合接口链路日志：来源 IP、模型、状态码、耗时，各端界面直接看（`GET /v1/logs`）
+- 公网访问可选 cloudflared 临时隧道与 EasyTier 虚拟内网，客户端按地址选择连
+- 对话参数设置页：采样参数、思考开关、思考时联网补充，改完立刻生效
 
 ## 文档导航
 
@@ -27,13 +30,13 @@
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.9.6 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.9.6 | 免安装 zip / MSI，自带 JRE 17，x64，可选 CUDA 加速包 |
-| Linux | ✅ 0.9.6 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17，x64 可选 CUDA 加速包 |
-| macOS | ✅ 0.9.6 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
-| Docker / Kubernetes | ✅ 0.9.6 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
-| HarmonyOS NEXT | ⚠️ 0.9.6 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
-| iOS | ✅ 0.9.6 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
+| Android | ✅ 0.9.7 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.9.7 | 免安装 zip / MSI，自带 JRE 17，x64，可选 CUDA 加速包 |
+| Linux | ✅ 0.9.7 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17，x64 可选 CUDA 加速包 |
+| macOS | ✅ 0.9.7 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
+| Docker / Kubernetes | ✅ 0.9.7 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
+| HarmonyOS NEXT | ⚠️ 0.9.7 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
+| iOS | ✅ 0.9.7 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
 | 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
 
 各端能力（main 分支最新状态，客户端新特性随下个版本发布）：
@@ -49,6 +52,10 @@
 | 语音转写 | ✅ whisper | ✅（macOS 用 Voxtral） | ✅ `/v1/audio/transcriptions` | ➖ 录音格式受限 | ✅ 录音上传 |
 | 图片输入（视觉模型） | ✅ | ✅ | ✅ 多模态接口 | ✅ 相册选图 | ✅ 相册选图 |
 | 端上训练 | ✅ | ➖ | ➖ | ➖ | ➖ |
+| 聚合接口链路日志（来源/模型/状态/耗时） | ✅ | ✅ | ✅ `GET /v1/logs` | ✅ 看服务端 | ✅ 看服务端 |
+| 对话参数设置页（采样/思考/联网补充） | ✅ | ✅ | ➖ 走请求体 | ✅ | ✅ |
+| cloudflared 隧道 / EasyTier 组网 | ✅ | ✅ | ➖ 用容器外网络 | ➖ 连服务端 | ➖ 连服务端 |
+| 模型参数展示（量化/体积/参数量/视觉/可训练） | ✅ | ✅ | ✅ `/v1/models` | ➖ | ➖ |
 
 说明：
 
@@ -59,14 +66,14 @@
 
 ## 下载
 
-到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.6-*`：
+到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.7-*`：
 
 - Android：`arm64-debug.apk`
 - Windows：`win64.zip` / `win64.msi`
 - Linux：`linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}`
 - macOS：`macos-{arm64,x64}.{pkg,dmg}`
 - 桌面 N 卡加速（可选）：`cuda-win64.zip` / `cuda-linux-x64.tar.zst`
-- 容器部署材料：`locallm-container-0.9.6.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
+- 容器部署材料：`locallm-container-0.9.7.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
 - 校验：`SHA256SUMS` 与 `SHA256SUMS.asc`
 
 一键安装：
@@ -104,10 +111,10 @@ curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/inst
 
 ```bash
 # 本地构建镜像（基于 Releases 的 deb），再起容器
-./deploy/scripts/docker-build.sh -v 0.9.6
+./deploy/scripts/docker-build.sh -v 0.9.7
 ./deploy/scripts/docker-run-cpu.sh        # 8080
 ./deploy/scripts/docker-run-gpu.sh        # 8081，需要 /dev/dri（Intel / AMD）
-./deploy/scripts/docker-build.sh --backend cuda -v 0.9.6
+./deploy/scripts/docker-build.sh --backend cuda -v 0.9.7
 ./deploy/scripts/docker-run-nvidia.sh     # 8082，需要 NVIDIA 驱动与 nvidia-container-toolkit
 ```
 

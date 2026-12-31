@@ -26,7 +26,7 @@ spec:
         kubernetes.io/hostname: CHANGE_ME
       containers:
         - name: locallm
-          image: locallm:0.9.6
+          image: locallm:0.9.7
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

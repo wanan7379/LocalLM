@@ -1,8 +1,8 @@
 # LocalLM 聚合服务容器镜像
-# 构建：docker build -t locallm:0.9.6 --build-arg VERSION=0.9.6 .
+# 构建：docker build -t locallm:0.9.7 --build-arg VERSION=0.9.7 .
 FROM ubuntu:24.04
 
-ARG VERSION=0.9.6
+ARG VERSION=0.9.7
 ARG DEB_URL=https://github.com/wanan7379/LocalLM/releases/download/v${VERSION}/LocalLM-${VERSION}-linux-x64.deb
 
 ENV DEBIAN_FRONTEND=noninteractive \

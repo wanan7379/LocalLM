@@ -43,13 +43,13 @@ public class EngineLogicTest {
         eq("bin 目录可被 -Dlocallm.bin 覆盖", bin.toString(), engine.getBinDir().getAbsolutePath());
 
         section("版本比较");
-        check("0.9.6 比 0.9.5 新", engine.newer("0.9.6", "0.9.5"));
-        check("同版本不算更新", !engine.newer("0.9.6", "0.9.6"));
+        check("0.9.7 比 0.9.5 新", engine.newer("0.9.7", "0.9.5"));
+        check("同版本不算更新", !engine.newer("0.9.7", "0.9.7"));
         check("0.10.0 比 0.9.9 新（不是字符串比较）", engine.newer("0.10.0", "0.9.9"));
         check("0.9.10 比 0.9.9 新", engine.newer("0.9.10", "0.9.9"));
         check("0.9 与 0.9.0 等价", !engine.newer("0.9", "0.9.0"));
-        check("旧版本不触发更新", !engine.newer("0.8.4", "0.9.6"));
-        check("带后缀的 tag 也能比", engine.newer("0.9.7-rc1", "0.9.6"));
+        check("旧版本不触发更新", !engine.newer("0.8.4", "0.9.7"));
+        check("带后缀的 tag 也能比", engine.newer("0.9.8-rc1", "0.9.7"));
 
         section("模型显示名");
         eq("量化后缀被去掉",

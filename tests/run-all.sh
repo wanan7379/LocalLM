@@ -34,6 +34,13 @@ fi
 JAR="${LOCALLM_JAR:-$ROOT/desktop/build/libs/LocalLM-linux-x64.jar}"
 [ -f "$JAR" ] || JAR="$(ls "$ROOT"/desktop/build/libs/LocalLM-linux*.jar 2>/dev/null | head -1 || true)"
 
+# javac 必须与要跑的 java 同一个 JDK：PATH 里的 javac 可能是 25，编出的 class 17 跑不了
+if [ -n "${JAVA:-}" ] && [ -x "${JAVA%/*}/javac" ]; then
+  JAVAC="${JAVA%/*}/javac"
+else
+  JAVAC="$(command -v javac || true)"
+fi
+
 # Kotlin 编译器：直接借 Gradle 发行版里的 embeddable 包，省得再装 SDK
 GLIB=""
 if command -v gradle >/dev/null 2>&1; then
@@ -75,7 +82,7 @@ if [ -z "$JAR" ] || [ ! -f "$JAR" ]; then
   skip "桌面逻辑单测（缺 jar）"
 else
   WORK="$(mktemp -d)"
-  if javac -encoding UTF-8 -cp "$JAR" -d "$WORK" "$ROOT/tests/jvm/EngineLogicTest.java" 2>"$WORK/err.txt"; then
+  if "$JAVAC" -encoding UTF-8 -cp "$JAR" -d "$WORK" "$ROOT/tests/jvm/EngineLogicTest.java" 2>"$WORK/err.txt"; then
     if "${JAVA:-java}" -cp "$WORK:$JAR" EngineLogicTest; then ok "桌面逻辑单测"; else bad "桌面逻辑单测"; TOTAL_FAIL=$((TOTAL_FAIL + 1)); fi
   else
     cat "$WORK/err.txt"; bad "桌面逻辑单测编译失败"; TOTAL_FAIL=$((TOTAL_FAIL + 1))

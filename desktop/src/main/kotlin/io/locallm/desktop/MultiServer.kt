@@ -207,5 +207,6 @@ object MultiServer {
     fun shutdown() {
         stopAll()
         DesktopGateway.stop()
+        Tunnel.shutdown()
     }
 }

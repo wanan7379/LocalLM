@@ -307,6 +307,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearGatewayLogs() = Gateway.clearLogs()
 
+    // ---------------- 公网访问（可选） ----------------
+
+    val cloudflared = io.locallm.app.engine.Tunnel.cloudflared
+    val easyTier = io.locallm.app.engine.Tunnel.easy
+
+    fun setCloudflared(on: Boolean) {
+        if (on) io.locallm.app.engine.Tunnel.startCloudflared(Gateway.port())
+        else io.locallm.app.engine.Tunnel.stopCloudflared()
+    }
+
+    fun setEasyTier(on: Boolean) {
+        if (on) io.locallm.app.engine.Tunnel.startEasyTier()
+        else io.locallm.app.engine.Tunnel.stopEasyTier()
+    }
+
+    fun setEasyNetwork(v: String) {
+        io.locallm.app.engine.Tunnel.easyNetwork = v
+    }
+
+    fun setEasySecret(v: String) {
+        io.locallm.app.engine.Tunnel.easySecret = v
+    }
+
+    fun setEasyPeer(v: String) {
+        io.locallm.app.engine.Tunnel.easyPeer = v
+    }
+
+    fun cloudflaredInstalled(): Boolean = io.locallm.app.engine.Tunnel.cloudflaredBin() != null
+
+    fun easytierInstalled(): Boolean = io.locallm.app.engine.Tunnel.easytierBin() != null
+
     fun setGateway(enabled: Boolean) {
         Gateway.setEnabled(enabled)
         Gateway.sync()

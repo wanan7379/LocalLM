@@ -150,6 +150,22 @@ def main():
     check("Android 发送时读取对话参数", "ChatParams.thinking()" in a_vm and "ChatParams.temperature()" in a_vm,
           "AppViewModel.kt")
 
+    section("公网访问（cloudflared / EasyTier）")
+    d_tunnel = "desktop/src/main/kotlin/io/locallm/desktop/Tunnel.kt"
+    a_tunnel = "app/src/main/java/io/locallm/app/engine/Tunnel.kt"
+    for label, rel in (("桌面", d_tunnel), ("Android", a_tunnel)):
+        check(f"{label} 有隧道实现", exists(rel), rel)
+        text = read(rel) if exists(rel) else ""
+        check(f"{label} cloudflared 隧道命令", "tunnel" in text and "--url" in text, rel)
+        check(f"{label} 解析 trycloudflare 域名", "trycloudflare" in text, rel)
+        check(f"{label} EasyTier 组网参数", "easytier" in text and "--network-name" in text, rel)
+        check(f"{label} 有虚拟 IP 解析", "--network-secret" in text and "10" in text, rel)
+    check("桌面服务页有公网访问开关", "公网访问" in d_main and "Tunnel.startCloudflared" in d_main, "Main.kt")
+    check("Android 服务页有公网访问开关",
+          "公网访问" in read("app/src/main/java/io/locallm/app/ui/ServeScreen.kt"), "ServeScreen.kt")
+    check("退出时关闭隧道", "Tunnel.shutdown()" in read("desktop/src/main/kotlin/io/locallm/desktop/MultiServer.kt"),
+          "MultiServer.kt")
+
     section("Android 打包资源")
     manifest = read("app/src/main/AndroidManifest.xml")
     for perm in ("INTERNET", "RECORD_AUDIO", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",

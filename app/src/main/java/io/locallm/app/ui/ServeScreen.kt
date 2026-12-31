@@ -334,6 +334,141 @@ fun ServeScreen(vm: AppViewModel) {
 
             Spacer(Modifier.height(12.dp))
 
+            val cf by vm.cloudflared.collectAsStateWithLifecycle()
+            val et by vm.easyTier.collectAsStateWithLifecycle()
+            val cfInstalled = vm.cloudflaredInstalled()
+            val etInstalled = vm.easytierInstalled()
+            var easyNet by remember { mutableStateOf(io.locallm.app.engine.Tunnel.easyNetwork) }
+            var easySecret by remember { mutableStateOf(io.locallm.app.engine.Tunnel.easySecret) }
+            var easyPeer by remember { mutableStateOf(io.locallm.app.engine.Tunnel.easyPeer) }
+            SectionCard(title = "公网访问 · 可选") {
+                Text(
+                    "cloudflared 给临时 https 域名（免登录），EasyTier 把设备拉进虚拟内网用虚拟 IP 直连；" +
+                        "两者都只是在聚合接口前加一层转发，接口本身不变。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("cloudflared 隧道", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            when {
+                                !cfInstalled -> io.locallm.app.engine.Tunnel.cloudflaredHint
+                                !gatewayStatus.running && !cf.on -> "聚合接口未运行，先在上面打开"
+                                else -> cf.state
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                cf.url.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                !cfInstalled -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Switch(
+                        checked = cf.on,
+                        onCheckedChange = { vm.setCloudflared(it) },
+                        enabled = cfInstalled && (gatewayStatus.running || cf.on),
+                    )
+                }
+                if (cf.url.isNotBlank()) {
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${cf.url}/v1",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = { copy("${cf.url}/v1") },
+                            shape = RoundedCornerShape(10.dp),
+                        ) { Text("复制") }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("EasyTier 组网", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            when {
+                                !etInstalled -> io.locallm.app.engine.Tunnel.easytierHint
+                                et.url.isNotBlank() -> "${et.state} · 虚拟 IP ${et.url}"
+                                else -> et.state
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                et.url.isNotBlank() -> MaterialTheme.colorScheme.primary
+                                !etInstalled -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Switch(
+                        checked = et.on,
+                        onCheckedChange = { vm.setEasyTier(it) },
+                        enabled = etInstalled,
+                    )
+                }
+                if (etInstalled) {
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = easyNet,
+                            onValueChange = { easyNet = it; vm.setEasyNetwork(it) },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("网络名") },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            shape = RoundedCornerShape(12.dp),
+                            maxLines = 1,
+                        )
+                        OutlinedTextField(
+                            value = easySecret,
+                            onValueChange = { easySecret = it; vm.setEasySecret(it) },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("网络密码") },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            shape = RoundedCornerShape(12.dp),
+                            maxLines = 1,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = easyPeer,
+                        onValueChange = { easyPeer = it; vm.setEasyPeer(it) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        label = { Text("对端 Peer（可空，如 tcp://1.2.3.4:11010）") },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        shape = RoundedCornerShape(12.dp),
+                        maxLines = 1,
+                    )
+                    if (et.url.isNotBlank()) {
+                        Text(
+                            "http://${et.url}:${gatewayStatus.port}/v1",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+                val tunLog = (cf.log + et.log).takeLast(1200)
+                if (tunLog.isNotBlank()) {
+                    Text(
+                        tunLog,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp)
+                            .verticalScroll(rememberScrollState()).padding(top = 8.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
             val gatewayLogs by vm.gatewayLogs.collectAsStateWithLifecycle()
             SectionCard(
                 title = "链路日志",

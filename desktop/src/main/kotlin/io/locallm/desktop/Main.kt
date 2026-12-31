@@ -1128,6 +1128,8 @@ private fun ColumnScope.ServePane(
             }
         }
         Spacer(Modifier.height(12.dp))
+        PublicAccessCard()
+        Spacer(Modifier.height(12.dp))
         CardBox("链路日志") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1279,6 +1281,168 @@ private fun GatewayLogRow(e: GatewayEntry) {
             fontSize = 11.sp,
             color = if (ok) Mint else MaterialTheme.colorScheme.error,
         )
+    }
+}
+
+private fun copyText(text: String) {
+    runCatching {
+        java.awt.Toolkit.getDefaultToolkit().systemClipboard
+            .setContents(java.awt.datatransfer.StringSelection(text), null)
+    }
+}
+
+/** 公网访问：cloudflared 临时隧道 + EasyTier 虚拟内网，两个都是可选开关 */
+@Composable
+private fun PublicAccessCard() {
+    val cfBin = Tunnel.cloudflaredBin()
+    val etBin = Tunnel.easytierBin()
+    CardBox("公网访问 · 可选") {
+        Text(
+            "都不需要改路由：cloudflared 给一个临时 https 域名（免登录），" +
+                "EasyTier 把设备拉进虚拟内网用虚拟 IP 直连。开启前先让上面的聚合接口跑起来。",
+            style = MaterialTheme.typography.bodySmall,
+            color = Dim,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("cloudflared 隧道", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    when {
+                        cfBin == null -> "未安装 · ${Tunnel.cloudflaredHint}"
+                        !DesktopGateway.running && !Tunnel.cloudflaredOn -> "聚合接口未运行，先打开上面的统一入口"
+                        else -> Tunnel.cloudflaredState
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        Tunnel.cloudflaredUrl.isNotBlank() -> Mint
+                        cfBin == null -> MaterialTheme.colorScheme.error
+                        else -> Dim
+                    },
+                )
+            }
+            Switch(
+                checked = Tunnel.cloudflaredOn,
+                onCheckedChange = { on ->
+                    if (on) Tunnel.startCloudflared(DesktopGateway.port) else Tunnel.stopCloudflared()
+                },
+                enabled = cfBin != null && (DesktopGateway.running || Tunnel.cloudflaredOn),
+            )
+        }
+        if (Tunnel.cloudflaredUrl.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${Tunnel.cloudflaredUrl}/v1",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = Mint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = { copyText("${Tunnel.cloudflaredUrl}/v1") },
+                    shape = RoundedCornerShape(8.dp),
+                ) { Text("复制") }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("EasyTier 组网", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    when {
+                        etBin == null -> "未安装 · ${Tunnel.easytierHint}"
+                        Tunnel.easyIp.isNotBlank() -> "${Tunnel.easyState} · 虚拟 IP ${Tunnel.easyIp}"
+                        else -> Tunnel.easyState
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        Tunnel.easyIp.isNotBlank() -> Mint
+                        etBin == null -> MaterialTheme.colorScheme.error
+                        else -> Dim
+                    },
+                )
+            }
+            Switch(
+                checked = Tunnel.easyOn,
+                onCheckedChange = { on ->
+                    if (on) Tunnel.startEasyTier() else Tunnel.stopEasyTier()
+                },
+                enabled = etBin != null,
+            )
+        }
+        if (etBin != null) {
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = Tunnel.easyNetwork,
+                    onValueChange = { Tunnel.easyNetwork = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("网络名") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    maxLines = 1,
+                )
+                OutlinedTextField(
+                    value = Tunnel.easySecret,
+                    onValueChange = { Tunnel.easySecret = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("网络密码") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    maxLines = 1,
+                )
+            }
+            OutlinedTextField(
+                value = Tunnel.easyPeer,
+                onValueChange = { Tunnel.easyPeer = it },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                label = { Text("对端 Peer（可空，如 tcp://1.2.3.4:11010）") },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                shape = RoundedCornerShape(12.dp),
+                maxLines = 1,
+            )
+            if (Tunnel.easyIp.isNotBlank()) {
+                Text(
+                    "http://${Tunnel.easyIp}:${DesktopGateway.port}/v1",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = Mint,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+        if (Tunnel.cloudflaredLog.isNotBlank() || Tunnel.easyLog.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                (Tunnel.cloudflaredLog + Tunnel.easyLog).takeLast(1500),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Column {
+            Tunnel.publicUrls(DesktopGateway.port).forEach { (name, url) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, style = MaterialTheme.typography.labelSmall, color = Dim, modifier = Modifier.width(78.dp))
+                    Text(
+                        url,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { copyText(url) }) { Text("复制", fontSize = 11.sp) }
+                }
+            }
+        }
     }
 }
 

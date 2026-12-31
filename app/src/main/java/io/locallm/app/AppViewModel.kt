@@ -16,6 +16,7 @@ import io.locallm.app.engine.GgufMeta
 import io.locallm.app.engine.ModelInfo
 import io.locallm.app.engine.ModelStore
 import io.locallm.app.engine.ServerManager
+import io.locallm.app.engine.WhisperManager
 import io.locallm.app.media.AudioDecoder
 import io.locallm.app.media.VideoFrames
 import io.locallm.app.train.TrainManager
@@ -44,6 +45,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _models = MutableStateFlow<List<ModelInfo>>(emptyList())
     val models: StateFlow<List<ModelInfo>> = _models.asStateFlow()
+
+    private val _whisper = MutableStateFlow<List<ModelInfo>>(emptyList())
+    val whisperModels: StateFlow<List<ModelInfo>> = _whisper.asStateFlow()
 
     private val _metas = MutableStateFlow<Map<String, GgufMeta>>(emptyMap())
     val metas: StateFlow<Map<String, GgufMeta>> = _metas.asStateFlow()
@@ -107,6 +111,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) { ModelStore.list() }
             _models.value = list
+            val wl = withContext(Dispatchers.IO) { ModelStore.listWhisper() }
+            _whisper.value = wl
             withContext(Dispatchers.IO) {
                 val m = list.take(20).mapNotNull { info ->
                     GgufMeta.read(info.file)?.let { info.name to it }
@@ -277,6 +283,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ChatStore.save(_sessions.value)
     }
 
+    private val _expanded = MutableStateFlow<Set<Long>>(emptySet())
+    val expanded: StateFlow<Set<Long>> = _expanded.asStateFlow()
+
+    fun toggleReasoning(id: Long) {
+        _expanded.update { if (id in it) it - id else it + id }
+    }
+
     private fun append(m: ChatMsg) {
         _chat.update { it + m }
     }
@@ -336,13 +349,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 append(
                     ChatMsg(
-                        "user",
-                        shownText,
+                        role = "user",
+                        content = shownText,
                         images = imageUris.map { it.toString() },
                         audioUri = audioFile?.absolutePath,
                     ),
                 )
-                append(ChatMsg("assistant", "", streaming = true))
+                append(ChatMsg(role = "assistant", content = "", streaming = true))
 
                 val history = _chat.value.dropLast(1).takeLast(10)
                 val turns = ArrayList<ChatTurn>()
@@ -400,7 +413,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chatJob = null
         _busyChat.value = false
         if (_chat.value.lastOrNull()?.streaming == true) {
-            finishLast(_chat.value.last().content.ifBlank { "（已停止生成）" })
+            val last = _chat.value.last()
+            finishLast(last.content.ifBlank { "（已停止生成）" }, last.reasoning)
         }
     }
 
@@ -426,6 +440,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _transcribing.value = true
             try {
+                if (WhisperManager.available()) {
+                    val text = withContext(Dispatchers.IO) { WhisperManager.transcribe(file) }
+                    if (text.isBlank()) toast("没有识别到内容") else onResult(text)
+                    return@launch
+                }
                 if (!ensureServer()) {
                     toast("本地服务未就绪，请到“服务”页查看日志")
                     return@launch

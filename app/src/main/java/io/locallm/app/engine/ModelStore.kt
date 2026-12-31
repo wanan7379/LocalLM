@@ -36,6 +36,13 @@ object ModelStore {
             ?.map { ModelInfo(it) }
             ?: emptyList()
 
+    /** whisper 转写模型（.bin） */
+    fun listWhisper(): List<ModelInfo> =
+        dir().listFiles { f -> f.isFile && f.name.endsWith(".bin") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { ModelInfo(it) }
+            ?: emptyList()
+
     fun activePath(): String? = App.ctx.getSharedPreferences(PREF, 0).getString(KEY_ACTIVE, null)
 
     fun active(): File? {
@@ -95,7 +102,7 @@ object ModelStore {
             val total = resp.body?.contentLength() ?: -1L
             val name = url.substringBefore('?').substringAfterLast('/')
                 .ifBlank { "model-${System.currentTimeMillis()}.gguf" }
-                .let { if (it.endsWith(".gguf")) it else "$it.gguf" }
+                .let { if (it.endsWith(".gguf") || it.endsWith(".bin")) it else "$it.gguf" }
             val target = uniqueFile(name)
             val part = File(target.parentFile, target.name + ".part")
             resp.body!!.byteStream().use { input ->
@@ -117,10 +124,12 @@ object ModelStore {
     }
 
     private fun uniqueFile(name: String): File {
+        val ext = name.substringAfterLast('.', "gguf")
+        val base = name.removeSuffix(".$ext")
         var f = File(dir(), name)
         var i = 1
         while (f.exists()) {
-            f = File(dir(), "${name.substringBeforeLast(".gguf")}-$i.gguf")
+            f = File(dir(), "$base-$i.$ext")
             i++
         }
         return f

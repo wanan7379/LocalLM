@@ -113,6 +113,15 @@ private val CATALOG = listOf(
     it("Voxtral-Mini-3B", "ggml-org/Voxtral-Mini-3B-2507-GGUF", "Voxtral-Mini-3B-2507-Q4_K_M.gguf", "3B", "Q4_K_M", 2358, Cat.AUDIO, mmproj = "mmproj-Voxtral-Mini-3B-2507-Q8_0.gguf"),
 )
 
+private val WHISPER_MODELS = listOf(
+    Triple("tiny", "ggml-tiny.bin", 75),
+    Triple("base", "ggml-base.bin", 142),
+    Triple("small", "ggml-small.bin", 466),
+)
+
+private fun whisperUrl(file: String) =
+    "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/$file"
+
 @Composable
 fun ModelsScreen(vm: AppViewModel) {
     val models by vm.models.collectAsStateWithLifecycle()
@@ -120,6 +129,7 @@ fun ModelsScreen(vm: AppViewModel) {
     val active by vm.active.collectAsStateWithLifecycle()
     val download by vm.download.collectAsStateWithLifecycle()
     val device by vm.device.collectAsStateWithLifecycle()
+    val whisper by vm.whisperModels.collectAsStateWithLifecycle()
 
     var url by rememberSaveable { mutableStateOf("") }
     var catName by rememberSaveable { mutableStateOf(Cat.ALL.name) }
@@ -186,6 +196,38 @@ fun ModelsScreen(vm: AppViewModel) {
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(top = 8.dp),
                         )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                SectionCard(title = "语音转写（whisper）") {
+                    Text(
+                        if (whisper.isEmpty()) "下载一个几十 MB 的小模型，语音转文字就不用加载 3B 大模型"
+                        else "已就绪：" + whisper.joinToString { it.name },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    WHISPER_MODELS.forEach { (label, file, mb) ->
+                        val have = whisper.any { it.name == file }
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "$label · $mb MB",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (have) {
+                                Pill("已下载")
+                            } else {
+                                OutlinedButton(
+                                    onClick = { vm.downloadModel(whisperUrl(file)) },
+                                    enabled = download == null,
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                                ) { Text("下载", style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
                     }
                 }
             }

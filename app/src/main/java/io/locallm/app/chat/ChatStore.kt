@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.io.File
 
 data class ChatMsg(
+    val id: Long = System.nanoTime(),
     val role: String,
     val content: String,
     val reasoning: String = "",

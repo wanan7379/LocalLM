@@ -11,6 +11,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +98,7 @@ fun ChatScreen(vm: AppViewModel) {
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val currentId by vm.currentId.collectAsStateWithLifecycle()
     val transcribing by vm.transcribing.collectAsStateWithLifecycle()
+    val expandedSet by vm.expanded.collectAsStateWithLifecycle()
 
     val ctx = LocalContext.current
     var input by remember { mutableStateOf("") }
@@ -249,7 +252,13 @@ fun ChatScreen(vm: AppViewModel) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(messages) { m -> Bubble(m) }
+            items(messages) { m ->
+                Bubble(
+                    m = m,
+                    expanded = m.id in expandedSet,
+                    onToggle = { vm.toggleReasoning(m.id) },
+                )
+            }
         }
 
         if (images.isNotEmpty() || video != null || audio != null || transcribing) {
@@ -436,9 +445,8 @@ private fun SessionList(
 }
 
 @Composable
-private fun Bubble(m: ChatMsg) {
+private fun Bubble(m: ChatMsg, expanded: Boolean, onToggle: () -> Unit) {
     val isUser = m.role == "user"
-    var thinkOpen by remember(m.reasoning) { mutableStateOf(false) }
 
     Row(
         Modifier.fillMaxWidth(),
@@ -484,7 +492,7 @@ private fun Bubble(m: ChatMsg) {
 
                 if (m.reasoning.isNotBlank()) {
                     Row(
-                        Modifier.fillMaxWidth().clickable { thinkOpen = !thinkOpen },
+                        Modifier.fillMaxWidth().clickable { onToggle() },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -494,33 +502,45 @@ private fun Bubble(m: ChatMsg) {
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
-                            if (thinkOpen) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                            if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
                     }
-                    if (thinkOpen) {
+                    if (expanded) {
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            m.reasoning,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .heightIn(max = 220.dp)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 240.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .verticalScroll(rememberScrollState())
                                 .padding(8.dp),
-                        )
+                        ) {
+                            MarkdownText(
+                                m.reasoning,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     if (m.content.isNotBlank()) Spacer(Modifier.height(8.dp))
                 }
 
                 if (m.content.isNotBlank() || m.reasoning.isBlank()) {
-                    Text(
-                        m.content.ifBlank { if (m.streaming) "思考中…" else "…" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    )
+                    val shown = m.content.ifBlank { if (m.streaming) "思考中…" else "…" }
+                    if (isUser) {
+                        Text(
+                            shown,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    } else {
+                        MarkdownText(shown)
+                    }
                 }
             }
         }

@@ -2,23 +2,30 @@ package io.locallm.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,17 +42,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.locallm.app.AppViewModel
 import io.locallm.app.engine.ModelInfo
 
 private enum class Cat(val label: String) {
     ALL("全部"),
-    LIGHT("轻量 ≤400M"),
-    MAIN("主力 0.5–1.5B"),
-    LARGE("更大 2–3B"),
-    SPECIAL("代码 / 推理"),
+    LIGHT("轻量"),
+    MAIN("主力"),
+    LARGE("更大"),
+    SPECIAL("代码/推理"),
 }
 
 private enum class Train(val label: String?) {
@@ -68,35 +77,28 @@ private data class CatalogItem(
     val sizeLabel: String get() = if (sizeMb >= 1024) String.format("%.2f GB", sizeMb / 1024.0) else "$sizeMb MB"
 }
 
-private fun item(
+private fun it(
     name: String, repo: String, file: String, params: String, quant: String,
     sizeMb: Int, cat: Cat, train: Train = Train.NONE,
 ) = CatalogItem(name, repo, file, params, quant, sizeMb, cat, train)
 
 private val CATALOG = listOf(
-    // 轻量：小内存 / 快速训练
-    item("SmolLM2-135M", "bartowski/SmolLM2-135M-Instruct-GGUF", "SmolLM2-135M-Instruct-Q4_K_M.gguf", "135M", "Q4_K_M", 101, Cat.LIGHT),
-    item("SmolLM2-135M", "bartowski/SmolLM2-135M-Instruct-GGUF", "SmolLM2-135M-Instruct-f16.gguf", "135M", "F16", 258, Cat.LIGHT, Train.OK),
-    item("SmolLM2-360M", "bartowski/SmolLM2-360M-Instruct-GGUF", "SmolLM2-360M-Instruct-Q4_K_M.gguf", "360M", "Q4_K_M", 258, Cat.LIGHT),
-    item("SmolLM2-360M", "bartowski/SmolLM2-360M-Instruct-GGUF", "SmolLM2-360M-Instruct-f16.gguf", "360M", "F16", 692, Cat.LIGHT, Train.HEAVY),
-    item("Qwen3-0.6B", "unsloth/Qwen3-0.6B-GGUF", "Qwen3-0.6B-Q4_K_M.gguf", "0.6B", "Q4_K_M", 378, Cat.LIGHT),
-
-    // 主力：手机日常可用
-    item("Qwen2.5-0.5B-Instruct", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-q4_k_m.gguf", "0.5B", "Q4_K_M", 469, Cat.MAIN),
-    item("Qwen2.5-0.5B-Instruct", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-fp16.gguf", "0.5B", "F16", 1208, Cat.MAIN, Train.HEAVY),
-    item("Qwen2.5-1.5B-Instruct", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf", "1.5B", "Q4_K_M", 1066, Cat.MAIN),
-    item("Qwen2.5-1.5B-Instruct", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-fp16.gguf", "1.5B", "F16", 3395, Cat.MAIN),
-    item("Llama-3.2-1B-Instruct", "bartowski/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", "1B", "Q4_K_M", 770, Cat.MAIN),
-    item("Llama-3.2-1B-Instruct", "unsloth/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-F16.gguf", "1B", "F16", 2365, Cat.MAIN),
-
-    // 更大
-    item("gemma-2-2b-it", "bartowski/gemma-2-2b-it-GGUF", "gemma-2-2b-it-Q4_K_M.gguf", "2B", "Q4_K_M", 1629, Cat.LARGE),
-    item("Llama-3.2-3B-Instruct", "bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf", "3B", "Q4_K_M", 1926, Cat.LARGE),
-    item("Qwen2.5-3B-Instruct", "Qwen/Qwen2.5-3B-Instruct-GGUF", "qwen2.5-3b-instruct-q4_k_m.gguf", "3B", "Q4_K_M", 2007, Cat.LARGE),
-
-    // 专项
-    item("Qwen2.5-Coder-1.5B", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", "1.5B", "Q4_K_M", 1066, Cat.SPECIAL),
-    item("DeepSeek-R1-Distill-Qwen-1.5B", "bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF", "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf", "1.5B", "Q4_K_M", 1066, Cat.SPECIAL),
+    it("SmolLM2-135M", "bartowski/SmolLM2-135M-Instruct-GGUF", "SmolLM2-135M-Instruct-Q4_K_M.gguf", "135M", "Q4_K_M", 101, Cat.LIGHT),
+    it("SmolLM2-135M", "bartowski/SmolLM2-135M-Instruct-GGUF", "SmolLM2-135M-Instruct-f16.gguf", "135M", "F16", 258, Cat.LIGHT, Train.OK),
+    it("SmolLM2-360M", "bartowski/SmolLM2-360M-Instruct-GGUF", "SmolLM2-360M-Instruct-Q4_K_M.gguf", "360M", "Q4_K_M", 258, Cat.LIGHT),
+    it("SmolLM2-360M", "bartowski/SmolLM2-360M-Instruct-GGUF", "SmolLM2-360M-Instruct-f16.gguf", "360M", "F16", 692, Cat.LIGHT, Train.HEAVY),
+    it("Qwen3-0.6B", "unsloth/Qwen3-0.6B-GGUF", "Qwen3-0.6B-Q4_K_M.gguf", "0.6B", "Q4_K_M", 378, Cat.LIGHT),
+    it("Qwen2.5-0.5B", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-q4_k_m.gguf", "0.5B", "Q4_K_M", 469, Cat.MAIN),
+    it("Qwen2.5-0.5B", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-fp16.gguf", "0.5B", "F16", 1208, Cat.MAIN, Train.HEAVY),
+    it("Qwen2.5-1.5B", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf", "1.5B", "Q4_K_M", 1066, Cat.MAIN),
+    it("Qwen2.5-1.5B", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-fp16.gguf", "1.5B", "F16", 3395, Cat.MAIN),
+    it("Llama-3.2-1B", "bartowski/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", "1B", "Q4_K_M", 770, Cat.MAIN),
+    it("Llama-3.2-1B", "unsloth/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-F16.gguf", "1B", "F16", 2365, Cat.MAIN),
+    it("gemma-2-2b-it", "bartowski/gemma-2-2b-it-GGUF", "gemma-2-2b-it-Q4_K_M.gguf", "2B", "Q4_K_M", 1629, Cat.LARGE),
+    it("Llama-3.2-3B", "bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf", "3B", "Q4_K_M", 1926, Cat.LARGE),
+    it("Qwen2.5-3B", "Qwen/Qwen2.5-3B-Instruct-GGUF", "qwen2.5-3b-instruct-q4_k_m.gguf", "3B", "Q4_K_M", 2007, Cat.LARGE),
+    it("Qwen2.5-Coder-1.5B", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", "1.5B", "Q4_K_M", 1066, Cat.SPECIAL),
+    it("DeepSeek-R1-1.5B", "bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF", "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf", "1.5B", "Q4_K_M", 1066, Cat.SPECIAL),
 )
 
 @Composable
@@ -116,64 +118,69 @@ fun ModelsScreen(vm: AppViewModel) {
         if (uri != null) vm.importModel(uri)
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 16.dp),
-    ) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
         item {
             ScreenHeader(
-                "模型管理",
-                "内置 ${CATALOG.size} 个常用 gguf；下载后点一下即切换，训练会把当前模型当作基座",
+                "模型",
+                "内置 ${CATALOG.size} 个常用 gguf，下载后点选即用",
+                trailing = { Pill("${models.size} 个已下载") },
             )
         }
 
         item {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("当前模型：${active?.name ?: "未选择"}", style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                SectionCard(title = "当前模型") {
                     Text(
-                        "本机 ${device.cores} 核 · 内存 可用 %.1f / 共 %.1f GB".format(device.availGb, device.totalGb),
+                        active?.name ?: "未选择",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (active == null) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        "${device.cores} 核 · 可用 %.1f / 共 %.1f GB".format(device.availGb, device.totalGb),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = 3.dp),
                     )
+                }
+                Spacer(Modifier.height(12.dp))
+                SectionCard(title = "自定义下载") {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("https://…/model.gguf") },
+                        shape = RoundedCornerShape(12.dp),
+                        maxLines = 2,
+                    )
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.downloadModel(url) },
+                            enabled = url.isNotBlank() && download == null,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("下载") }
+                        OutlinedButton(
+                            onClick = { picker.launch(arrayOf("*/*")) },
+                            enabled = download == null,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("本地导入") }
+                    }
+                    download?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
                 }
             }
         }
 
         item {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("自定义模型地址（gguf）") },
-                    placeholder = { Text("https://…/model.gguf") },
-                    maxLines = 2,
-                )
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { vm.downloadModel(url) },
-                        enabled = url.isNotBlank() && download == null,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("下载") }
-                    OutlinedButton(
-                        onClick = { picker.launch(arrayOf("*/*")) },
-                        enabled = download == null,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("从本地导入") }
-                }
-                if (download != null) {
-                    Text(
-                        download!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-            }
-        }
-
-        item {
+            Spacer(Modifier.height(14.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -183,17 +190,14 @@ fun ModelsScreen(vm: AppViewModel) {
                         selected = c == cat,
                         onClick = { catName = c.name },
                         label = { Text(c.label) },
+                        shape = RoundedCornerShape(50),
                     )
                 }
             }
         }
 
         item {
-            Text(
-                "可选模型（${shown.size}）",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-            )
+            SectionLabel("可选模型 · ${shown.size}")
         }
 
         items(shown) { entry ->
@@ -207,22 +211,13 @@ fun ModelsScreen(vm: AppViewModel) {
         }
 
         item {
-            HorizontalDivider(Modifier.padding(top = 12.dp))
-            Text(
-                "已下载模型（${models.size}）",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-            )
+            HorizontalDivider(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+            SectionLabel("已下载 · ${models.size}")
         }
 
         if (models.isEmpty()) {
             item {
-                Text(
-                    "还没有模型，先从上面下载一个",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
+                EmptyHint("📦", "还没有本地模型", "从上面的目录下载一个，或从本地导入 gguf")
             }
         }
 
@@ -236,9 +231,16 @@ fun ModelsScreen(vm: AppViewModel) {
                     .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box(
+                    Modifier.size(8.dp).background(
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        CircleShape,
+                    ),
+                )
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        (if (selected) "● " else "") + m.name,
+                        m.name,
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
@@ -252,12 +254,22 @@ fun ModelsScreen(vm: AppViewModel) {
                     )
                 }
                 IconButton(onClick = { vm.deleteModel(m.file) }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "删除")
+                    Icon(Icons.Filled.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            HorizontalDivider(Modifier.padding(start = 16.dp))
+            HorizontalDivider(Modifier.padding(start = 36.dp))
         }
     }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+    )
 }
 
 @Composable
@@ -269,31 +281,52 @@ private fun CatalogRow(
     onUse: (ModelInfo) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(entry.name, style = MaterialTheme.typography.bodyMedium)
+        Box(
+            Modifier
+                .size(42.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
-                "${entry.params} · ${entry.quant} · ${entry.sizeLabel}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                entry.params,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
-        if (entry.train.label != null) {
-            AssistChip(
-                onClick = {},
-                label = {
-                    Text(entry.train.label!!, style = MaterialTheme.typography.labelSmall)
-                },
-                modifier = Modifier.padding(end = 6.dp),
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(entry.name, style = MaterialTheme.typography.bodyMedium)
+                if (entry.train.label != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        entry.train.label!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .background(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                RoundedCornerShape(50),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Text(
+                "${entry.quant} · ${entry.sizeLabel}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         when {
             downloaded != null -> TextButton(onClick = { onUse(downloaded) }) { Text("使用") }
             busy -> TextButton(onClick = {}, enabled = false) { Text("等待") }
-            else -> IconButton(onClick = onDownload) {
-                Icon(Icons.Filled.Download, contentDescription = "下载 ${entry.name}")
+            else -> FilledTonalIconButton(onClick = onDownload, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Filled.Download, contentDescription = "下载 ${entry.name}", modifier = Modifier.size(18.dp))
             }
         }
     }

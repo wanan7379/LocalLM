@@ -18,3 +18,9 @@ dist/
 *.apk
 *.gguf
 *.part
+
+# 本地签名（务必不要提交）
+keystore.properties
+keystore/
+*.jks
+*.keystore

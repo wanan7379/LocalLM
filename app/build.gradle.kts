@@ -1,8 +1,22 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// 本地签名配置：keystore.properties 与 *.jks 均被 .gitignore 忽略，不随仓库分发
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        FileInputStream(keystorePropsFile).use { load(it) }
+    }
+}
+val hasSigning = keystorePropsFile.exists() &&
+    keystoreProps.getProperty("storeFile") != null &&
+    rootProject.file(keystoreProps.getProperty("storeFile")).exists()
 
 android {
     namespace = "io.locallm.app"
@@ -12,8 +26,8 @@ android {
         applicationId = "io.locallm.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         ndk {
             // llama.cpp 原生二进制目前按 arm64 构建（覆盖绝大多数 Android 设备）
@@ -21,11 +35,26 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasSigning) {
+            create("locallm") {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // 用固定密钥签名，保证后续版本可覆盖安装
+            if (hasSigning) signingConfig = signingConfigs.getByName("locallm")
+        }
         release {
             isMinifyEnabled = false
-            // 未配置签名时使用 debug 签名，保证产物可直接安装
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasSigning) signingConfigs.getByName("locallm")
+            else signingConfigs.getByName("debug")
         }
     }
 

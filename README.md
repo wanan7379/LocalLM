@@ -3,10 +3,10 @@
 在手机和电脑上跑本地大模型：Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，
 聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.3**。模型权重、会话、训练数据都在本机，不经过云端。
 
-- 推理内核：`llama.cpp`（Vulkan / Metal / CPU）
+- 推理内核：`llama.cpp`（CUDA / Vulkan / Metal / CPU）
 - 语音转写：`whisper.cpp`（macOS 改用 Voxtral 音频模型）
 - 多实例 + 统一入口网关：一个端口拿到所有模型，OpenAI 兼容
-- 容器部署：Docker / Kubernetes，CPU 与 Vulkan GPU 两套脚本
+- 容器部署：Docker / Kubernetes，CPU、Vulkan、NVIDIA CUDA 三套脚本
 - 思考链路、联网搜索、图片/语音输入、端上微调、自动更新
 
 ## 文档导航
@@ -29,7 +29,7 @@
 | Windows | ✅ 0.9.3 | 免安装 zip / MSI，自带 JRE 17，x64 |
 | Linux | ✅ 0.9.3 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17 |
 | macOS | ✅ 0.9.3 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
-| Docker / Kubernetes | ✅ 0.9.3 | 聚合服务容器镜像，CPU / Vulkan GPU 脚本，清单随 Release 发布 |
+| Docker / Kubernetes | ✅ 0.9.4 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
 | HarmonyOS NEXT | ⚠️ 0.9.3 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
 | iOS | ✅ 0.9.3 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
 | 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
@@ -43,8 +43,8 @@
 | 服务后台运行（托盘 / 容器） | ➖ 前台服务 | ✅ | ✅ 容器常驻 | ➖ | ➖ |
 | 思考链路（`reasoning_content`） | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 局域网 / 公网开放 + API Key | ✅ | ✅ | ✅ | ➖ 连别人 | ➖ 连别人 |
-| 联网搜索 | ✅ | ✅ | ➖ | ✅ 走服务端 | ✅ 走服务端 |
-| 语音转写 / 图片 | ✅ | ✅（macOS 用 Voxtral） | ➖ | ➖ | ➖ |
+| 联网搜索 | ✅ | ✅ | ✅ 服务端 | ✅ 走服务端 | ✅ 走服务端 |
+| 语音转写 / 图片 | ✅ | ✅（macOS 用 Voxtral） | ✅ 接口 | ➖ | ➖ |
 | 端上训练 | ✅ | ➖ | ➖ | ➖ | ➖ |
 
 ## 下载
@@ -75,13 +75,15 @@ curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/inst
 服务端也可以直接跑在容器里：
 
 ```bash
-# 本地构建镜像（基于 Releases 的 deb），再起 CPU 容器
-./deploy/scripts/docker-build.sh -v 0.9.3
+# 本地构建镜像（基于 Releases 的 deb），再起容器
+./deploy/scripts/docker-build.sh -v 0.9.4
 ./deploy/scripts/docker-run-cpu.sh        # 8080
-./deploy/scripts/docker-run-gpu.sh        # 8081，需要 /dev/dri
+./deploy/scripts/docker-run-gpu.sh        # 8081，需要 /dev/dri（Intel / AMD）
+./deploy/scripts/docker-build.sh --backend cuda -v 0.9.4
+./deploy/scripts/docker-run-nvidia.sh     # 8082，需要 NVIDIA 驱动与 nvidia-container-toolkit
 ```
 
-Kubernetes 用 `./deploy/scripts/k8s-deploy.sh`，详见 [容器部署](docs/容器部署.md)。
+Kubernetes 用 `./deploy/scripts/k8s-deploy.sh`（`--gpu` / `--nvidia`），详见 [容器部署](docs/容器部署.md)。
 
 ## 快速开始
 
@@ -115,9 +117,9 @@ app/                          Android 壳（Kotlin + Compose）
 desktop/                      Compose Desktop 壳（Windows/Linux/macOS，多实例 + 网关 + 托盘）
   .../ServerMain.kt           无界面入口（容器里跑聚合服务）
 deploy/
-  docker/                     Dockerfile、entrypoint、docker-compose（CPU + GPU）
-  k8s/                        Namespace / PVC / ConfigMap / Secret / Deployment / Service
-  scripts/                    docker-build、docker-run-cpu、docker-run-gpu、k8s-deploy
+  docker/                     Dockerfile（CPU + Vulkan）、Dockerfile.nvidia（CUDA）、compose
+  k8s/                        base/ 与 overlays/{gpu,nvidia} 覆盖层
+  scripts/                    docker-build、docker-run-{cpu,gpu,nvidia}、k8s-deploy
 harmony/                      HarmonyOS NEXT 客户端（ArkTS + Stage）
 ios/                          iOS 客户端（SwiftUI + Xcode 工程）
 signing/                      各端统一签名材料

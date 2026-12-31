@@ -210,6 +210,11 @@ object Engine {
             .put("model", "local")
             .put("messages", msgs)
             .put("stream", true)
+            .put("temperature", 0.7)
+            .put("max_tokens", 768)
+            // 与 Android 端一致：显式打开模板思考开关，思考内容走 reasoning_content
+            .put("chat_template_kwargs", JSONObject().put("enable_thinking", true))
+            .put("reasoning_format", "deepseek")
             .toString()
         val builder = Request.Builder()
             .url("$baseUrl/chat/completions")
@@ -333,7 +338,7 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases） ----------------
 
-    const val VERSION = "0.8.4"
+    const val VERSION = "0.9.0"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
 

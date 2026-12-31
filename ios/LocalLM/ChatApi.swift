@@ -2,7 +2,7 @@ import Foundation
 
 struct ChatMessage: Identifiable, Codable {
     enum Role: String, Codable {
-        case user, assistant, system
+        case user, assistant, system, reasoning
     }
 
     var id = UUID()
@@ -21,6 +21,10 @@ private struct ChatRequest: Encodable {
     let stream: Bool
     let temperature: Double
     let max_tokens: Int
+    let chat_template_kwargs: Template
+    let reasoning_format: String
+
+    struct Template: Encodable { let enable_thinking: Bool }
 
     struct Message: Encodable {
         let role: String
@@ -30,12 +34,20 @@ private struct ChatRequest: Encodable {
 
 private struct ChatResponse: Decodable {
     struct Choice: Decodable {
-        struct Message: Decodable { let content: String? }
+        struct Message: Decodable {
+            let content: String?
+            let reasoning_content: String?
+        }
         let message: Message?
     }
     struct ApiError: Decodable { let message: String? }
     let choices: [Choice]?
     let error: ApiError?
+}
+
+struct ChatReply {
+    let content: String
+    let reasoning: String
 }
 
 /// 最小 OpenAI 兼容客户端：/v1/models 与 /v1/chat/completions
@@ -52,7 +64,7 @@ struct ChatApi {
         return try JSONDecoder().decode(ModelList.self, from: data).data.map(\.id)
     }
 
-    static func chat(baseUrl: String, key: String, model: String, messages: [ChatMessage]) async throws -> String {
+    static func chat(baseUrl: String, key: String, model: String, messages: [ChatMessage]) async throws -> ChatReply {
         guard let url = URL(string: baseUrl + "/chat/completions") else { throw URLError(.badURL) }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -65,7 +77,9 @@ struct ChatApi {
             messages: messages.map { .init(role: $0.role.rawValue, content: $0.content) },
             stream: false,
             temperature: 0.7,
-            max_tokens: 768
+            max_tokens: 768,
+            chat_template_kwargs: .init(enable_thinking: true),
+            reasoning_format: "deepseek"
         )
         req.httpBody = try JSONEncoder().encode(body)
         let (data, resp) = try await URLSession.shared.data(for: req)
@@ -77,6 +91,7 @@ struct ChatApi {
         let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
         if let err = decoded.error?.message { throw NSError(domain: "LocalLM", code: -2,
             userInfo: [NSLocalizedDescriptionKey: err]) }
-        return decoded.choices?.first?.message?.content ?? ""
+        let msg = decoded.choices?.first?.message
+        return ChatReply(content: msg?.content ?? "", reasoning: msg?.reasoning_content ?? "")
     }
 }

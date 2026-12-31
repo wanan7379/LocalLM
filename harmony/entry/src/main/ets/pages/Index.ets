@@ -43,10 +43,17 @@ struct Index {
     const turns: ChatMessage[] = [
       { role: 'system', content: '你是运行在用户设备上的本地助手，回答简洁准确。' },
     ];
-    this.messages.forEach((m: ChatMessage) => turns.push(m));
+    this.messages.forEach((m: ChatMessage) => {
+      if (m.role !== 'reasoning') {
+        turns.push(m);
+      }
+    });
     try {
       const reply = await ChatApi.chat(this.baseUrl, this.apiKey, this.model, turns);
-      this.messages.push({ role: 'assistant', content: reply.length > 0 ? reply : '（空回复）' });
+      if (reply.reasoning.length > 0) {
+        this.messages.push({ role: 'reasoning', content: reply.reasoning });
+      }
+      this.messages.push({ role: 'assistant', content: reply.content.length > 0 ? reply.content : '（空回复）' });
     } catch (e) {
       const msg = e instanceof Error ? e.message : `${e}`;
       this.messages.push({ role: 'assistant', content: `请求失败：${msg}` });
@@ -111,8 +118,8 @@ struct Index {
           ListItem() {
             Row() {
               Text(m.content)
-                .fontSize(14)
-                .fontColor(m.role === 'user' ? '#0F1318' : '#E6EAF0')
+                .fontSize(m.role === 'reasoning' ? 12 : 14)
+                .fontColor(m.role === 'user' ? '#0F1318' : (m.role === 'reasoning' ? '#8A94A6' : '#E6EAF0'))
                 .padding(10)
                 .backgroundColor(m.role === 'user' ? '#8AB4F8' : '#1B2027')
                 .borderRadius(10)

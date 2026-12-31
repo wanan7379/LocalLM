@@ -253,6 +253,27 @@ object Gateway {
         }
     }
 
+    /**
+     * 补上思考参数：外部客户端走聚合入口时，默认让它带上 chat_template_kwargs，
+     * 否则 Qwen3 / DeepSeek 这类模型默认不吐思考过程。
+     * 客户端显式传了（哪怕是 {"enable_thinking": false}）就原样尊重。
+     */
+    private fun withThinking(body: ByteArray, path: String): ByteArray {
+        if (body.isEmpty() || !path.endsWith("/chat/completions")) return body
+        return try {
+            val obj = JSONObject(String(body, Charsets.UTF_8))
+            if (!obj.has("chat_template_kwargs")) {
+                obj.put("chat_template_kwargs", JSONObject().put("enable_thinking", true))
+            }
+            if (!obj.has("reasoning_format")) {
+                obj.put("reasoning_format", "deepseek")
+            }
+            obj.toString().toByteArray()
+        } catch (_: Exception) {
+            body
+        }
+    }
+
     private fun forward(
         method: String,
         path: String,
@@ -294,7 +315,7 @@ object Gateway {
         if (wanted.isNotBlank() && !wanted.equals(inst.alias, true)) {
             AppLog.info("gateway", "模型 $wanted → ${inst.alias}:${inst.port}")
         }
-        val forwarded = rewriteModel(body, path, inst.alias)
+        val forwarded = withThinking(rewriteModel(body, path, inst.alias), path)
         val url = buildString {
             append("http://127.0.0.1:").append(inst.port).append(path)
             if (query.isNotEmpty()) append('?').append(query)

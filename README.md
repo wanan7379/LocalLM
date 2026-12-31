@@ -1,7 +1,7 @@
 # LocalLM
 
 在**自己设备上**跑的大模型：本地推理、OpenAI 兼容接口、给几个链接就能微调。
-Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，版本号统一为 **0.8.4**。
+Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，版本号统一为 **0.9.0**。
 
 推理内核统一用 [llama.cpp](https://github.com/ggml-org/llama.cpp)，语音转写用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)，
 所以各平台模型行为一致，差异只在壳层与加速后端。
@@ -63,13 +63,24 @@ Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，版本号统�
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.8.4 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.8.4 | 免安装 zip / MSI，自带 JRE 17，x64 |
-| Linux | ✅ 0.8.4 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份，自带 JRE 17 |
-| macOS | ✅ 0.8.4 | `pkg` / `dmg`，Apple Silicon（arm64）与 Intel（x64）各一份，自带 JRE 17 |
-| HarmonyOS NEXT | ⚠️ 0.8.4 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；通过 HTTP 调本机/局域网服务 |
-| iOS | ✅ 0.8.4 | `ios/` Xcode 工程（SwiftUI），需自签安装；作为局域网/公网客户端 |
+| Android | ✅ 0.9.0 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.9.0 | 免安装 zip / MSI，自带 JRE 17，x64 |
+| Linux | ✅ 0.9.0 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份，自带 JRE 17 |
+| macOS | ✅ 0.9.0 | `pkg` / `dmg`，Apple Silicon（arm64）与 Intel（x64）各一份，自带 JRE 17 |
+| HarmonyOS NEXT | ⚠️ 0.9.0 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；通过 HTTP 调本机/局域网服务 |
+| iOS | ✅ 0.9.0 | `ios/` Xcode 工程（SwiftUI），需自签安装；作为局域网/公网客户端 |
 | 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
+
+各端能力对齐情况（0.9.0）：
+
+| 能力 | Android | Windows/Linux/macOS | HarmonyOS | iOS |
+| --- | --- | --- | --- | --- |
+| 端上推理 / 下载模型 | ✅ | ✅ | ➖ 仅客户端 | ➖ 仅客户端 |
+| 多实例 + 统一入口网关 | ✅ | ➖ 单实例 | ➖ | ➖ |
+| 思考链路（`reasoning_content`） | ✅ | ✅ | ✅ | ✅ |
+| 局域网 / 公网开放 + API Key | ✅ | ✅ | ➖ 连别人 | ➖ 连别人 |
+| 语音转写 / 图片 | ✅ | ✅ 转写需 whisper-cli | ➖ | ➖ |
+| 端上训练 | ✅ | ➖ | ➖ | ➖ |
 
 ---
 
@@ -79,22 +90,22 @@ Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，版本号统�
 
 | 产物 | 用法 |
 | --- | --- |
-| `LocalLM-0.8.4-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
-| `LocalLM-0.8.4-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
-| `LocalLM-0.8.4-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
-| `LocalLM-0.8.4-linux-x64.deb` / `.rpm` / `.pkg.tar.zst` | Debian/Ubuntu、Fedora/RHEL/openSUSE、Arch 系，装在 `/usr/lib/locallm` |
-| `LocalLM-0.8.4-linux-arm64.deb` / `.rpm` / `.pkg.tar.zst` | 同上，适配 64 位 ARM 机器（如树莓派 4/5、ARM 服务器） |
-| `LocalLM-0.8.4-macos-arm64.dmg` / `.pkg` | Apple Silicon（M1/M2/M3/M4），拖入「应用程序」或双击安装 |
-| `LocalLM-0.8.4-macos-x64.dmg` / `.pkg` | Intel Mac |
+| `LocalLM-0.9.0-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
+| `LocalLM-0.9.0-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
+| `LocalLM-0.9.0-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
+| `LocalLM-0.9.0-linux-x64.deb` / `.rpm` / `.pkg.tar.zst` | Debian/Ubuntu、Fedora/RHEL/openSUSE、Arch 系，装在 `/usr/lib/locallm` |
+| `LocalLM-0.9.0-linux-arm64.deb` / `.rpm` / `.pkg.tar.zst` | 同上，适配 64 位 ARM 机器（如树莓派 4/5、ARM 服务器） |
+| `LocalLM-0.9.0-macos-arm64.dmg` / `.pkg` | Apple Silicon（M1/M2/M3/M4），拖入「应用程序」或双击安装 |
+| `LocalLM-0.9.0-macos-x64.dmg` / `.pkg` | Intel Mac |
 
 Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需先卸载（会清数据）。
 
 Linux 安装：
 
 ```bash
-sudo dpkg -i LocalLM-0.8.4-linux-x64.deb          # Debian / Ubuntu
-sudo rpm -i  LocalLM-0.8.4-linux-x64.rpm          # Fedora / RHEL / openSUSE
-sudo pacman -U LocalLM-0.8.4-linux-x64.pkg.tar.zst  # Arch / Manjaro
+sudo dpkg -i LocalLM-0.9.0-linux-x64.deb          # Debian / Ubuntu
+sudo rpm -i  LocalLM-0.9.0-linux-x64.rpm          # Fedora / RHEL / openSUSE
+sudo pacman -U LocalLM-0.9.0-linux-x64.pkg.tar.zst  # Arch / Manjaro
 locallm                                            # 从终端或应用菜单启动
 ```
 
@@ -105,9 +116,9 @@ macOS 安装：
 
 ```bash
 # 方式一：pkg（推荐，自动装到 /Applications 并处理权限）
-sudo installer -pkg LocalLM-0.8.4-macos-arm64.pkg -target /
+sudo installer -pkg LocalLM-0.9.0-macos-arm64.pkg -target /
 # 方式二：dmg（挂载后把 LocalLM 拖进「应用程序」）
-open LocalLM-0.8.4-macos-arm64.dmg
+open LocalLM-0.9.0-macos-arm64.dmg
 ```
 
 首次打开会被 Gatekeeper 拦下（未做 Apple 公证），右键「打开」或在
@@ -143,7 +154,7 @@ open LocalLM-0.8.4-macos-arm64.dmg
 
 ### macOS
 
-1. 双击 `LocalLM-0.8.4-macos-arm64.pkg`（Intel Mac 用 `macos-x64`），或挂载 dmg 拖进「应用程序」
+1. 双击 `LocalLM-0.9.0-macos-arm64.pkg`（Intel Mac 用 `macos-x64`），或挂载 dmg 拖进「应用程序」
 2. 首次打开右键「打开」放行 Gatekeeper
 3. 「模型」页粘贴 gguf 地址下载，或放进 `~/Library/Application Support/LocalLM/models/`
 4. 「服务」页填端口 → 启动，「对话」「训练」页开始用
@@ -211,7 +222,8 @@ Android「服务」页：
 
 端口冲突时会自动往后找可用端口。实例间互不影响：一个模型加载失败不会影响其他实例。
 
-Windows 端当前为单实例 + 自定义端口 + 简化模型名 + GPU 开关，多实例在下一版补齐。
+Windows / Linux / macOS 桌面端目前是单实例 + 自定义端口 + 简化模型名 + GPU 开关；
+多实例与统一入口网关仍只在 Android 端。
 
 ### 统一入口（多模型聚合）
 
@@ -241,6 +253,23 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 实例端口仍然可以单独访问（每个端口只认自己的模型），适合排查问题。
 
+#### 思考链路（reasoning）
+
+走聚合入口时，网关会给 `/v1/chat/completions` 自动补两个参数（客户端显式传了就尊重客户端的值）：
+
+```json
+{
+  "chat_template_kwargs": { "enable_thinking": true },
+  "reasoning_format": "deepseek"
+}
+```
+
+- 前者打开 Qwen3 / DeepSeek 等模型模板里的思考开关，否则默认不产出思考过程
+- 后者让思考内容走 `reasoning_content` 字段，而不是混在正文里
+- 关掉思考：显式传 `{"chat_template_kwargs":{"enable_thinking":false}}`
+- Android 对话与桌面端对话请求里也带同样参数，流式解析兼容 `reasoning_content` / `reasoning` / `thinking`
+  以及正文里的 ` thinking…` 标签；iOS / 鸿蒙客户端同样解析并单独展示思考段
+
 ### 模型名
 
 启动时传 `--alias`，把 `DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf` 简化为
@@ -259,7 +288,7 @@ curl http://127.0.0.1:8080/v1/models
 Android「服务 → 分享给别人用」，Windows / Linux / macOS「服务 → 访问控制」都有同一组开关：
 
 1. 打开「允许局域网访问」（网关/服务改绑 `0.0.0.0`，实例仍然只听 `127.0.0.1`）
-2. 0.8.4 起，开启时若 Key 为空会**自动生成**一个，避免一开就裸奔；也可以手动「生成密钥」
+2. 0.9.0 起，开启时若 Key 为空会**自动生成**一个，避免一开就裸奔；也可以手动「生成密钥」
 3. 页面会显示 `http://<内网IP>:8080/v1`（桌面端显示在「服务地址」卡片里），连同 Key 一起发给对方
 4. `/v1/models`、`/health` 不校验 Key，其它接口（对话/补全/嵌入/转写）都要带 `Authorization: Bearer <key>`
 5. 改完端口 / 局域网开关后需要重启服务（Android 网关会自动重开监听）
@@ -287,7 +316,7 @@ curl http://192.168.1.23:8080/v1/chat/completions \
 
 ### 跨公网
 
-设备通常在大内网，直接映射端口不可行也不安全。0.8.4 起 Android 网关与桌面端服务都支持绑定
+设备通常在大内网，直接映射端口不可行也不安全。0.9.0 起 Android 网关与桌面端服务都支持绑定
 `0.0.0.0`，下面三种方式按需选：
 
 1. **端口转发**（有公网 IP 的路由器）：把公网 `8080` 转发到运行 LocalLM 的机器 `8080`；
@@ -460,8 +489,8 @@ Windows 发行包 = `LocalLM.jar` + 内置 JRE + `bin/` + `models/` + 启动脚�
 ### 打包 MSI
 
 ```bash
-python3 scripts/gen-wxs.py dist/LocalLM-0.8.4-win64.msi   # 递归生成 wxs
-wixl -o dist/LocalLM-0.8.4-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
+python3 scripts/gen-wxs.py dist/LocalLM-0.9.0-win64.msi   # 递归生成 wxs
+wixl -o dist/LocalLM-0.9.0-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
 ```
 
 Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs。
@@ -471,7 +500,7 @@ Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs�
 ```bash
 # 依赖：dpkg-deb、rpmbuild（rpm/rpm-build）、zstd、tar
 scripts/package-linux.sh x64     # 或 arm64
-# 产物：dist/LocalLM-0.8.4-linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}
+# 产物：dist/LocalLM-0.9.0-linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}
 ```
 
 脚本按 FHS 布局打包：程序与原生库装到 `/usr/lib/locallm`，启动器 `/usr/bin/locallm`
@@ -483,7 +512,7 @@ scripts/package-linux.sh x64     # 或 arm64
 ```bash
 # 依赖：xar、cpio、bomutils（mkbom）、hfsprogs、libdmg-hfsplus
 scripts/package-macos.sh arm64   # 或 x64
-# 产物：dist/LocalLM-0.8.4-macos-{arm64,x64}.{pkg,dmg}
+# 产物：dist/LocalLM-0.9.0-macos-{arm64,x64}.{pkg,dmg}
 ```
 
 macOS 包是自包含的 `LocalLM.app`：内置对应架构的 JRE 17、`llama-server`（Metal 加速），
@@ -537,8 +566,8 @@ iOS 端不进 App Store：依赖本地/局域网服务，且 App Store 不接受
 irm https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/install.ps1 | iex
 
 # 指定版本 / 本地包 / 绿色版（解压到 %LOCALAPPDATA%\Programs\LocalLM，不写注册表）
-.\install.ps1 -Version 0.8.4
-.\install.ps1 -LocalFile .\LocalLM-0.8.4-win64.msi
+.\install.ps1 -Version 0.9.0
+.\install.ps1 -LocalFile .\LocalLM-0.9.0-win64.msi
 .\install.ps1 -Zip
 ```
 
@@ -555,8 +584,8 @@ irm https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/install.ps1
 curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/install.sh | bash
 
 # 指定版本 / 本地包 / 只看要执行的命令
-./scripts/install.sh --version 0.8.4
-./scripts/install.sh --from ./dist/LocalLM-0.8.4-macos-arm64.pkg
+./scripts/install.sh --version 0.9.0
+./scripts/install.sh --from ./dist/LocalLM-0.9.0-macos-arm64.pkg
 ./scripts/install.sh --dry-run
 ```
 
@@ -597,31 +626,44 @@ scripts/                      原生库构建、MSI / Linux / macOS 打包、一
 
 ## 已知限制
 
-- Android 仅 `arm64-v8a`，x86 模拟器无法运行
-- Vulkan 版依赖设备/驱动支持 Vulkan 1.1+；老设备会自动回退 CPU，首次加载要编译 shader，冷启动偏慢
-- Linux arm64 包只有 CPU 版；Linux x64 包默认用 Vulkan 版，无可用设备时自动回退
-- Linux 包在 Ubuntu 24.04 上构建，要求目标系统 glibc ≥ 2.39（Debian 13+ / Ubuntu 24.04+ / Fedora 40+）；
-  macOS 包要求 macOS 11+
-- macOS 包暂不含 `whisper-cli`（上游没有 macOS 预编译），离线语音转写请用 Voxtral 或自行编译
-- Linux / macOS 包未在发行版矩阵上逐一实机验证，遇到启动问题看数据目录下的 `logs/`
-- Windows / Linux / macOS 桌面端仍是单实例；多实例与统一入口网关在 Android 端
-- Android 端多实例受内存限制：同时加载多个 3B 模型会 OOM，建议 1 个大模型或 2 个小模型
-- 训练只支持全参微调，不支持 LoRA
-- 切换模型不会自动迁移正在进行的对话上下文
+**平台与产物**
+
+- Android 仅 `arm64-v8a`，x86 模拟器无法运行；Windows 包只有 x64
+- Linux 包在 Ubuntu 24.04 上构建，要求目标系统 glibc ≥ 2.39（Debian 13+ / Ubuntu 24.04+ / Fedora 40+）
+- macOS 包要求 macOS 11+，未做 Apple 公证，首次打开需右键「打开」或在「隐私与安全性」里放行
+- Linux / macOS 安装包尚未在真实桌面环境完整验证（构建环境为容器），遇到启动问题看数据目录下的 `logs/`
+- macOS 包不含 `whisper-cli`（上游没有 macOS 预编译），离线转写请用 Voxtral 或自行编译
 - MSI 由 wixl 生成，`Platform` 属性被忽略（实际仍装到 `Program Files`）
-- 签名文件统一放在 `signing/`：Android keystore 与 Windows / Linux 自签证书可直接复用；
-  macOS 与鸿蒙需要 Apple / 华为开发者账号，仓库内只放占位配置
-- macOS 包未做 Apple 公证（Notarization），首次打开需右键「打开」或在「隐私与安全性」里放行
-- 鸿蒙应用需要 DevEco Studio 构建与签名，仓库提供完整工程与配置，未在真机验证
-- iOS 工程需要 macOS + Xcode 构建与自签，未在真机 / 模拟器验证
-- 局域网/公网开放的是明文 HTTP，务必设 API Key；公网请务必套 TLS（隧道或反代）
+- 鸿蒙 / iOS 只提供工程与源码，分别需要 DevEco Studio、Xcode 构建与签名，未在真机验证
+
+**推理与硬件**
+
+- Vulkan 版依赖 Vulkan 1.1+；老设备自动回退 CPU，首次加载要编译 shader，冷启动偏慢
+- Linux arm64 包只有 CPU 版；Linux x64 包默认 Vulkan 版，无可用设备时自动回退
+- Android 多实例受内存限制：同时加载多个 3B 模型会 OOM，建议 1 个大模型或 2 个小模型
+- 文档里的「多实例 + 统一入口网关」只在 Android 端；桌面端仍是单实例、无聚合网关
+- 切模型不会迁移正在进行的对话上下文
+- 训练只支持全参微调，不支持 LoRA
+
+**思考链路**
+
+- 思考参数（`chat_template_kwargs.enable_thinking` / `reasoning_format`）只对模板支持思考的模型有效，
+  Qwen2.5、Llama 3.2 等非思考模型会直接忽略
+- 部分模型不返回 `reasoning_content`，只在正文里输出 ` thinking…`，客户端会拆分展示；
+  如果模型两个都不给，界面上就没有思考段可显示
+
+**开放接口**
+
+- 局域网/公网开放的是明文 HTTP，务必设置 API Key；公网请套 TLS（隧道或反向代理）
 - `/v1/models`、`/health` 即使开启鉴权也免 Key，会暴露模型名与数量
+- 签名材料统一放在 `signing/`：Android keystore 与 Windows / Linux 自签证书可直接复用；
+  macOS 与鸿蒙需要 Apple / 华为开发者账号，仓库内只放占位配置
 
 ---
 
 ## 更新日志
 
-见 [docs/更新日志.md](docs/更新日志.md)（0.8.4 及更早版本）。
+见 [docs/更新日志.md](docs/更新日志.md)（0.9.0 及更早版本）。
 
 ---
 

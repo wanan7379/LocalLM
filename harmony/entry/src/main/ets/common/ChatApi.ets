@@ -3,6 +3,12 @@ import http from '@ohos.net.http';
 export interface ChatMessage {
   role: string;
   content: string;
+  reasoning_content?: string;
+}
+
+export interface ChatReply {
+  content: string;
+  reasoning: string;
 }
 
 interface ApiError {
@@ -26,12 +32,18 @@ interface ModelsResp {
   data?: ModelItem[];
 }
 
+class ThinkingArgs {
+  enable_thinking: boolean = true;
+}
+
 class ChatBody {
   model: string = 'local';
   messages: ChatMessage[] = [];
   stream: boolean = false;
   temperature: number = 0.7;
   max_tokens: number = 768;
+  chat_template_kwargs: ThinkingArgs = new ThinkingArgs();
+  reasoning_format: string = 'deepseek';
 }
 
 /** OpenAI 兼容接口的最小封装（/models 与 /chat/completions） */
@@ -71,7 +83,7 @@ export class ChatApi {
     key: string,
     model: string,
     messages: ChatMessage[],
-  ): Promise<string> {
+  ): Promise<ChatReply> {
     const req = http.createHttp();
     try {
       const payload = new ChatBody();
@@ -94,9 +106,13 @@ export class ChatApi {
       }
       const choices = body.choices ?? [];
       if (choices.length === 0) {
-        return '';
+        return { content: '', reasoning: '' };
       }
-      return choices[0].message?.content ?? '';
+      const msg = choices[0].message;
+      return {
+        content: msg?.content ?? '',
+        reasoning: msg?.reasoning_content ?? '',
+      };
     } finally {
       req.destroy();
     }

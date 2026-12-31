@@ -83,6 +83,10 @@ object ChatClient {
             .put("stream", true)
             .put("temperature", temperature)
             .put("max_tokens", maxTokens)
+            // 思考链路：llama.cpp 用 chat_template_kwargs 打开模板里的 enable_thinking，
+            // reasoning_format 让  thinking 内容走 reasoning_content 字段；不支持的模型会忽略
+            .put("chat_template_kwargs", JSONObject().put("enable_thinking", true))
+            .put("reasoning_format", "deepseek")
             .toString()
 
         val req = Request.Builder()

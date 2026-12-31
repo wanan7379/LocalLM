@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ARCH=${1:?用法: package-linux.sh <x64|arm64> [版本]}
-VERSION=${2:-0.8.4}
+VERSION=${2:-0.9.0}
 ROOT=/workspace
 VENDOR=$ROOT/.vendor
 REPO=$ROOT/locallm

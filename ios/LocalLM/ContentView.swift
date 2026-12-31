@@ -87,13 +87,17 @@ struct ContentView: View {
         input = ""
         messages.append(ChatMessage(role: .user, content: text))
         busy = true
-        let turns = [ChatMessage(role: .system, content: "你是运行在用户设备上的本地助手，回答简洁准确。")] + messages
+        let history = messages.filter { $0.role != .reasoning }
+        let turns = [ChatMessage(role: .system, content: "你是运行在用户设备上的本地助手，回答简洁准确。")] + history
         Task {
             defer { busy = false }
             do {
                 let reply = try await ChatApi.chat(baseUrl: baseUrl, key: apiKey, model: model, messages: turns)
+                if !reply.reasoning.isEmpty {
+                    messages.append(ChatMessage(role: .reasoning, content: reply.reasoning))
+                }
                 messages.append(ChatMessage(role: .assistant,
-                                            content: reply.isEmpty ? "（空回复）" : reply))
+                                            content: reply.content.isEmpty ? "（空回复）" : reply.content))
             } catch {
                 messages.append(ChatMessage(role: .assistant, content: "请求失败：\(error.localizedDescription)"))
             }
@@ -108,11 +112,21 @@ private struct MessageBubble: View {
         HStack {
             if message.role == .user { Spacer(minLength: 40) }
             Text(message.content)
+                .font(message.role == .reasoning ? .footnote : .body)
+                .italic(message.role == .reasoning)
                 .padding(10)
-                .background(message.role == .user ? Color.accentColor : Color(.secondarySystemBackground))
+                .background(background)
                 .foregroundStyle(message.role == .user ? Color.white : Color.primary)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             if message.role != .user { Spacer(minLength: 40) }
+        }
+    }
+
+    private var background: Color {
+        switch message.role {
+        case .user: return .accentColor
+        case .reasoning: return Color(.tertiarySystemBackground)
+        default: return Color(.secondarySystemBackground)
         }
     }
 }

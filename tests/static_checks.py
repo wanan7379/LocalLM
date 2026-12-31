@@ -181,6 +181,13 @@ def main():
     check("Android 模型页展示补全参数",
           "ModelMeta.quantLabel" in read("app/src/main/java/io/locallm/app/ui/ModelsScreen.kt"), "ModelsScreen.kt")
 
+    section("界面布局")
+    check("桌面侧栏显示聚合/链路/隧道概览",
+          "GatewayLog.latest(50).size" in d_main and "Tunnel.cloudflaredOn" in d_main, "Main.kt")
+    check("桌面对话页可清空会话", "onClear = {" in d_main and "msgs.clear()" in d_main, "Main.kt")
+    check("Android 服务页底部常显聚合地址",
+          "聚合入口 · http://" in read("app/src/main/java/io/locallm/app/ui/ServeScreen.kt"), "ServeScreen.kt")
+
     section("Android 打包资源")
     manifest = read("app/src/main/AndroidManifest.xml")
     for perm in ("INTERNET", "RECORD_AUDIO", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",

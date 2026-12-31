@@ -744,16 +744,30 @@ fun ServeScreen(vm: AppViewModel) {
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             color = MaterialTheme.colorScheme.surface,
         ) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val anyActive = instances.any {
-                    it.phase == ServerManager.Phase.RUNNING || it.phase == ServerManager.Phase.STARTING
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                if (gatewayStatus.running) {
+                    Text(
+                        "聚合入口 · http://${if (lan) ServerManager.lanIp() ?: "127.0.0.1" else "127.0.0.1"}:" +
+                            "${gatewayStatus.port}/v1",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
                 }
-                Button(
-                    onClick = { if (anyActive) vm.stopAllServers() else vm.startAllInstances() },
-                    enabled = instances.isNotEmpty(),
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                ) { Text(if (anyActive) "全部停止" else "全部启动") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val anyActive = instances.any {
+                        it.phase == ServerManager.Phase.RUNNING || it.phase == ServerManager.Phase.STARTING
+                    }
+                    Button(
+                        onClick = { if (anyActive) vm.stopAllServers() else vm.startAllInstances() },
+                        enabled = instances.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                    ) { Text(if (anyActive) "全部停止" else "全部启动") }
+                }
             }
         }
     }

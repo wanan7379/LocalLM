@@ -325,13 +325,30 @@ fun main() = application {
                         }
                         Spacer(Modifier.weight(1f))
                         val live = MultiServer.instances.count { it.phase == "运行中" }
-                        Text(
-                            if (live > 0) "服务 · ${live} 个实例\n${DesktopGateway.baseUrl}"
-                            else "服务未启动",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (live > 0) Mint else Dim,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
+                        Column(Modifier.padding(horizontal = 20.dp)) {
+                            Text(
+                                when {
+                                    live > 0 -> "服务 · $live 个实例在线"
+                                    MultiServer.instances.isNotEmpty() -> "实例已全部停止"
+                                    else -> "服务未启动"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (live > 0) Mint else Dim,
+                            )
+                            Text(
+                                if (DesktopGateway.running) "聚合 ${DesktopGateway.port}" else "聚合入口未开启",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (DesktopGateway.running) Mint else Dim,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                            Text(
+                                "链路 ${GatewayLog.latest(50).size} 条 · 隧道 " +
+                                    (if (Tunnel.cloudflaredOn || Tunnel.easyOn) "开启" else "关闭"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Dim,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
                     }
 
                     Divider(color = Line)
@@ -355,6 +372,10 @@ fun main() = application {
                                 onInput = { input = it },
                                 onSend = { send(it) },
                                 onOpenSettings = { tab = 4 },
+                                onClear = {
+                                    msgs.clear()
+                                    expanded.clear()
+                                },
                                 onStop = { /* 单次请求阻塞，暂无中断 */ },
                             )
 
@@ -583,6 +604,7 @@ private fun ColumnScope.ChatPane(
     onInput: (String) -> Unit,
     onSend: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onClear: () -> Unit,
     onStop: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -598,6 +620,10 @@ private fun ColumnScope.ChatPane(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Pill(if (busy) "生成中" else "就绪")
                 Spacer(Modifier.width(8.dp))
+                TextButton(
+                    onClick = onClear,
+                    enabled = msgs.isNotEmpty() && !busy,
+                ) { Text("清空", fontSize = 11.sp) }
                 OutlinedButton(
                     onClick = onOpenSettings,
                     shape = RoundedCornerShape(8.dp),

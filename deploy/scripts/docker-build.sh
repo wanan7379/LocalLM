@@ -16,6 +16,7 @@ ARCH=""
 TAG=""
 PUSH=""
 NO_CACHE=""
+BACKEND="vulkan"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DOCKER_DIR="$ROOT/deploy/docker"
@@ -28,7 +29,8 @@ usage() {
 用法: docker-build.sh [选项]
   -v, --version <x.y.z>   发行版本，默认 $VERSION
   -a, --arch <x64|arm64>  目标架构，默认当前机器
-  -t, --tag <镜像:标签>   镜像名，默认 locallm:<版本>
+  -b, --backend <后端>    vulkan（默认，含 CPU 兜底）/ cuda（NVIDIA，仅 x64）
+  -t, --tag <镜像:标签>   镜像名，默认 locallm:<版本>，CUDA 为 locallm:<版本>-cuda
       --push <镜像:标签>  构建后推到仓库
       --no-cache          不用构建缓存
   -h, --help              显示帮助
@@ -39,6 +41,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -v|--version) VERSION="${2:?缺少版本号}"; shift 2 ;;
     -a|--arch) ARCH="${2:?缺少架构}"; shift 2 ;;
+    -b|--backend) BACKEND="${2:?缺少后端}"; shift 2 ;;
     -t|--tag) TAG="${2:?缺少镜像名}"; shift 2 ;;
     --push) PUSH="${2:?缺少镜像名}"; shift 2 ;;
     --no-cache) NO_CACHE="--no-cache"; shift ;;
@@ -60,17 +63,25 @@ case "$TARGET_ARCH" in
   *) die "架构只能是 x64 或 arm64" ;;
 esac
 
+case "$BACKEND" in
+  vulkan|cpu) DOCKERFILE="$DOCKER_DIR/Dockerfile"; SUFFIX="" ;;
+  cuda)       DOCKERFILE="$DOCKER_DIR/Dockerfile.nvidia"; SUFFIX="-cuda" ;;
+  *) die "后端只能是 vulkan / cpu / cuda" ;;
+esac
+[ "$BACKEND" = "cuda" ] && [ "$TARGET_ARCH" != "x64" ] && \
+  die "NVIDIA CUDA 镜像只支持 x64（Jetson 请自行改基础镜像）"
+
 TAG="${TAG:-$PUSH}"
-TAG="${TAG:-locallm:$VERSION}"
+TAG="${TAG:-locallm:$VERSION$SUFFIX}"
 DEB_URL="https://github.com/$REPO/releases/download/v$VERSION/LocalLM-$VERSION-linux-$TARGET_ARCH.deb"
 
-say "镜像 $TAG（$TARGET_ARCH，deb $VERSION）"
+say "镜像 $TAG（$BACKEND，$TARGET_ARCH，deb $VERSION）"
 
 BUILD_ARGS=(
   --build-arg "VERSION=$VERSION"
   --build-arg "DEB_URL=$DEB_URL"
   -t "$TAG"
-  -f "$DOCKER_DIR/Dockerfile"
+  -f "$DOCKERFILE"
 )
 
 if [ "$TARGET_ARCH" = "$HOST_ARCH" ]; then
@@ -93,6 +104,7 @@ cat <<EOF
 
 下一步：
   ./deploy/scripts/docker-run-cpu.sh            # 起 CPU 容器（8080）
-  ./deploy/scripts/docker-run-gpu.sh            # 起 GPU 容器（8081，需要 /dev/dri）
+  ./deploy/scripts/docker-run-gpu.sh            # 起 Vulkan 容器（8081，需要 /dev/dri）
+  ./deploy/scripts/docker-run-nvidia.sh         # 起 NVIDIA 容器（8082，需要 --gpus all）
   docker cp my-model.gguf locallm:/data/models/ # 塞模型进去
 EOF

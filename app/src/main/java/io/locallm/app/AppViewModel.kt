@@ -11,6 +11,7 @@ import io.locallm.app.chat.ChatMsg
 import io.locallm.app.chat.ChatSession
 import io.locallm.app.chat.ChatStore
 import io.locallm.app.engine.ChatClient
+import io.locallm.app.engine.ChatParams
 import io.locallm.app.engine.ChatTurn
 import io.locallm.app.engine.Gateway
 import io.locallm.app.engine.GgufMeta

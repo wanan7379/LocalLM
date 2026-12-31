@@ -44,6 +44,7 @@ class ChatBody {
   max_tokens: number = 768;
   chat_template_kwargs: ThinkingArgs = new ThinkingArgs();
   reasoning_format: string = 'deepseek';
+  web_search: boolean = false;
 }
 
 /** OpenAI 兼容接口的最小封装（/models 与 /chat/completions） */
@@ -83,12 +84,14 @@ export class ChatApi {
     key: string,
     model: string,
     messages: ChatMessage[],
+    webSearch: boolean = false,
   ): Promise<ChatReply> {
     const req = http.createHttp();
     try {
       const payload = new ChatBody();
       payload.model = model;
       payload.messages = messages;
+      payload.web_search = webSearch;
       const res = await req.request(`${baseUrl}/chat/completions`, {
         method: http.RequestMethod.POST,
         header: ChatApi.headers(key),

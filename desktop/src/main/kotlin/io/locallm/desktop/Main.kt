@@ -119,9 +119,14 @@ fun main() = application {
     val serverLog = remember { mutableStateListOf<String>() }
     var lan by remember { mutableStateOf(false) }
     var apiKey by remember { mutableStateOf("") }
-    var portText by remember { mutableStateOf("8080") }
+    var portText by remember { mutableStateOf("8081") }
     var gpu by remember { mutableStateOf(false) }
     var gpuOk by remember { mutableStateOf(false) }
+    var addModel by remember { mutableStateOf<File?>(null) }
+    var gatewayOn by remember { mutableStateOf(DesktopGateway.enabled) }
+    var gatewayPortText by remember { mutableStateOf(DesktopGateway.port.toString()) }
+    var chatModel by remember { mutableStateOf("") }
+    var webSearch by remember { mutableStateOf(WebSearch.enabled) }
     LaunchedEffect(Unit) {
         val ok = withContext(Dispatchers.IO) { Engine.gpuAvailable() }
         gpuOk = ok
@@ -166,10 +171,12 @@ fun main() = application {
 
     fun send(text: String) {
         if (busy || text.isBlank()) return
-        if (active == null) {
-            addMsg(Msg(nextId(), "assistant", "还没有模型，请先到「模型」页下载或导入 gguf"))
+        val running = MultiServer.running()
+        if (running.isEmpty()) {
+            addMsg(Msg(nextId(), "assistant", "还没有运行中的实例，请先到「服务」页添加并启动模型"))
             return
         }
+        val useModel = chatModel.takeIf { name -> running.any { it.alias == name } } ?: running.first().alias
         addMsg(Msg(nextId(), "user", text))
         addMsg(Msg(nextId(), "assistant", streaming = true))
         input = ""
@@ -180,8 +187,18 @@ fun main() = application {
         scope.launch(Dispatchers.IO) {
             val tb = StringBuilder()
             val rb = StringBuilder()
+            var turns = listOf(Turn("system", SYSTEM_PROMPT)) + history + Turn("user", text)
+            if (webSearch) {
+                val ctx = WebSearch.context(text)
+                if (ctx.isNotBlank()) turns = listOf(Turn("system", ctx)) + turns
+            }
+            Engine.apiKey = MultiServer.apiKey
+            val endpoint = if (DesktopGateway.running) DesktopGateway.baseUrl
+            else "http://127.0.0.1:${running.first().port}/v1"
             Engine.chat(
-                listOf(Turn("system", SYSTEM_PROMPT)) + history + Turn("user", text),
+                turns,
+                model = useModel,
+                url = endpoint,
                 onReasoning = { r ->
                     rb.append(r)
                     ui { updateLast(tb.toString(), rb.toString()) }
@@ -201,7 +218,7 @@ fun main() = application {
 
     Window(
         onCloseRequest = {
-            Engine.stopServer()
+            MultiServer.shutdown()
             exitApplication()
         },
         title = "LocalLM ${Engine.VERSION} · 本地模型",
@@ -250,11 +267,12 @@ fun main() = application {
                             }
                         }
                         Spacer(Modifier.weight(1f))
+                        val live = MultiServer.instances.count { it.phase == "运行中" }
                         Text(
-                            if (serverPhase == "运行中") "服务 · ${Engine.baseUrl}"
+                            if (live > 0) "服务 · ${live} 个实例\n${DesktopGateway.baseUrl}"
                             else "服务未启动",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (serverPhase == "运行中") Mint else Dim,
+                            color = if (live > 0) Mint else Dim,
                             modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
@@ -268,7 +286,14 @@ fun main() = application {
                                 expanded = expanded,
                                 input = input,
                                 busy = busy,
-                                modelName = active?.name ?: "未选择模型",
+                                modelName = chatModel.ifBlank { "自动（第一个实例）" },
+                                models = MultiServer.running().map { it.alias },
+                                onSelectModel = { chatModel = it },
+                                search = webSearch,
+                                onSearch = {
+                                    webSearch = it
+                                    WebSearch.enabled = it
+                                },
                                 onInput = { input = it },
                                 onSend = { send(it) },
                                 onStop = { /* 单次请求阻塞，暂无中断 */ },
@@ -316,62 +341,83 @@ fun main() = application {
                             )
 
                             2 -> ServePane(
-                                phase = serverPhase,
-                                log = serverLog,
-                                modelName = active?.name ?: "未选择模型",
+                                models = models,
+                                configs = MultiServer.instances.toList(),
+                                gatewayRunning = DesktopGateway.running,
+                                gatewayPort = DesktopGateway.port,
+                                gatewayError = DesktopGateway.error,
+                                gatewayOn = gatewayOn,
+                                onGatewayOn = {
+                                    gatewayOn = it
+                                    DesktopGateway.enabled = it
+                                    if (it) DesktopGateway.restart() else DesktopGateway.stop()
+                                },
+                                gatewayPortText = gatewayPortText,
+                                onGatewayPortText = { gatewayPortText = it },
+                                onGatewayPort = {
+                                    val p = gatewayPortText.toIntOrNull()
+                                    if (p == null || p !in 1024..65535) {
+                                        serverLog.add("网关端口范围 1024-65535")
+                                    } else {
+                                        DesktopGateway.port = p
+                                        DesktopGateway.restart()
+                                    }
+                                },
                                 lan = lan,
                                 onLan = {
                                     lan = it
+                                    MultiServer.lan = it
                                     // 对外开放自动补一个 Key，避免裸奔
                                     if (it && apiKey.isBlank()) apiKey = generateKey()
+                                    if (it) MultiServer.apiKey = apiKey
+                                    DesktopGateway.restart()
                                 },
                                 apiKey = apiKey,
-                                onApiKey = { apiKey = it },
-                                portText = portText,
-                                onPort = { portText = it },
+                                onApiKey = {
+                                    apiKey = it
+                                    MultiServer.apiKey = it
+                                },
+                                onGenerate = {
+                                    apiKey = generateKey()
+                                    MultiServer.apiKey = apiKey
+                                },
+                                addModel = addModel ?: models.firstOrNull(),
+                                onAddModel = { addModel = it },
+                                addPort = portText,
+                                onAddPort = { portText = it },
                                 gpu = gpu,
                                 onGpu = { gpu = it },
                                 gpuOk = gpuOk,
-                                onGenerate = { apiKey = generateKey() },
-                                onStart = {
-                                    val m = active
+                                onAdd = {
+                                    val m = addModel ?: models.firstOrNull()
                                     if (m == null) {
-                                        serverLog.add("请先选择模型")
+                                        serverLog.add("请先到「模型」页下载或导入 gguf")
                                     } else {
-                                        serverPhase = "启动中"
-                                        serverLog.clear()
-                                        Engine.port = portText.toIntOrNull() ?: 8080
-                                        Engine.startServer(
-                                            m,
-                                            alias = Engine.shortName(m),
-                                            gpu = gpu,
-                                            ctxSize = 4096,
-                                            threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 12),
-                                            lan = lan,
-                                            key = apiKey,
-                                            onLog = { line -> ui { serverLog.add(line) } },
-                                            onExit = { code ->
-                                                ui {
-                                                    serverPhase = if (code == 0) "已停止" else "异常($code)"
-                                                }
-                                            },
-                                        )
-                                        scope.launch(Dispatchers.IO) {
-                                            repeat(120) {
-                                                if (Engine.healthy()) {
-                                                    ui { serverPhase = "运行中" }
-                                                    return@launch
-                                                }
-                                                Thread.sleep(700)
-                                            }
-                                            ui { serverPhase = "启动超时" }
-                                        }
+                                        MultiServer.lan = lan
+                                        MultiServer.apiKey = apiKey
+                                        val p = portText.toIntOrNull()?.takeIf { it in 1024..65535 }
+                                        MultiServer.add(m, gpu, p, DesktopGateway.port)
+                                        portText = ""
+                                        DesktopGateway.restart()
                                     }
                                 },
-                                onStop = {
-                                    Engine.stopServer()
-                                    serverPhase = "已停止"
+                                onStop = { inst ->
+                                    MultiServer.stop(inst)
+                                    DesktopGateway.sync()
                                 },
+                                onRemove = { inst ->
+                                    MultiServer.remove(inst)
+                                    DesktopGateway.sync()
+                                },
+                                onStopAll = {
+                                    MultiServer.stopAll()
+                                    DesktopGateway.stop()
+                                },
+                                onStartAll = {
+                                    MultiServer.startAll()
+                                    DesktopGateway.restart()
+                                },
+                                appLog = serverLog,
                             )
 
                             else -> ModelsPane(
@@ -467,6 +513,10 @@ private fun ColumnScope.ChatPane(
     input: String,
     busy: Boolean,
     modelName: String,
+    models: List<String>,
+    onSelectModel: (String) -> Unit,
+    search: Boolean,
+    onSearch: (Boolean) -> Unit,
     onInput: (String) -> Unit,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
@@ -483,6 +533,34 @@ private fun ColumnScope.ChatPane(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(msgs) { m -> Bubble(m, expanded[m.id] == true) { expanded[m.id] = !(expanded[m.id] ?: false) } }
+    }
+    if (models.isNotEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("模型", style = MaterialTheme.typography.labelSmall, color = Dim)
+            models.forEach { name ->
+                val picked = name == modelName
+                Surface(
+                    color = if (picked) MintSoft else Card,
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (picked) Mint else Line),
+                    modifier = Modifier.clickable { onSelectModel(name) },
+                ) {
+                    Text(
+                        name,
+                        fontSize = 11.sp,
+                        color = if (picked) Mint else Dim,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text("联网搜索", style = MaterialTheme.typography.labelSmall, color = if (search) Mint else Dim)
+            Switch(checked = search, onCheckedChange = onSearch, modifier = Modifier.height(28.dp))
+        }
     }
     Row(
         Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 18.dp),
@@ -640,80 +718,180 @@ private fun ColumnScope.TrainPane(
 
 @Composable
 private fun ColumnScope.ServePane(
-    phase: String,
-    log: List<String>,
-    modelName: String,
+    models: List<File>,
+    configs: List<MultiServer.Instance>,
+    gatewayRunning: Boolean,
+    gatewayPort: Int,
+    gatewayError: String?,
+    gatewayOn: Boolean,
+    onGatewayOn: (Boolean) -> Unit,
+    gatewayPortText: String,
+    onGatewayPortText: (String) -> Unit,
+    onGatewayPort: () -> Unit,
     lan: Boolean,
     onLan: (Boolean) -> Unit,
     apiKey: String,
     onApiKey: (String) -> Unit,
-    portText: String,
-    onPort: (String) -> Unit,
+    onGenerate: () -> Unit,
+    addModel: File?,
+    onAddModel: (File) -> Unit,
+    addPort: String,
+    onAddPort: (String) -> Unit,
     gpu: Boolean,
     onGpu: (Boolean) -> Unit,
     gpuOk: Boolean,
-    onGenerate: () -> Unit,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
+    onAdd: () -> Unit,
+    onStop: (MultiServer.Instance) -> Unit,
+    onRemove: (MultiServer.Instance) -> Unit,
+    onStopAll: () -> Unit,
+    onStartAll: () -> Unit,
+    appLog: List<String>,
 ) {
+    var showModels by remember { mutableStateOf(false) }
+    val live = configs.count { it.phase == "运行中" }
     PaneHeader(
         "本地服务",
-        "OpenAI 兼容接口，可分享给同一局域网的设备",
-        trailing = {
-            Pill(
-                phase,
-                when (phase) {
-                    "运行中" -> Mint
-                    "启动中" -> Color(0xFFB26B00)
-                    "已停止" -> Dim
-                    else -> MaterialTheme.colorScheme.error
-                },
-            )
-        },
+        "多实例 + 统一入口，OpenAI 兼容接口",
+        trailing = { Pill(if (live > 0) "运行中 $live" else "已停止", if (live > 0) Mint else Dim) },
     )
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-        CardBox("服务地址") {
-            Text(Engine.baseUrl, fontFamily = FontFamily.Monospace, color = Mint, fontSize = 12.sp)
-            Text("模型：$modelName", style = MaterialTheme.typography.bodySmall, color = Dim)
-            if (lan) {
-                val ip = Engine.lanIp()
-                Text(
-                    "局域网：http://${ip ?: "无 Wi-Fi"}:${Engine.port}/v1",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        CardBox("服务实例") {
+            if (configs.isEmpty()) {
+                Text("还没有实例，先在下面添加一个模型", style = MaterialTheme.typography.bodySmall, color = Dim)
+            }
+            configs.forEach { inst ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${inst.alias} · ${inst.port}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            "${inst.phase} · ${if (inst.gpu) "GPU" else "CPU"} · 线程按实例均分",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                inst.phase == "运行中" -> Mint
+                                inst.phase.contains("异常") || inst.phase.contains("超时") ->
+                                    MaterialTheme.colorScheme.error
+                                else -> Dim
+                            },
+                        )
+                    }
+                    if (inst.phase != "已停止") {
+                        OutlinedButton(onClick = { onStop(inst) }, shape = RoundedCornerShape(8.dp)) { Text("停止") }
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    OutlinedButton(onClick = { onRemove(inst) }, shape = RoundedCornerShape(8.dp)) { Text("移除") }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onStopAll,
+                    enabled = live > 0,
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("全部停止") }
+                OutlinedButton(
+                    onClick = onStartAll,
+                    enabled = configs.isNotEmpty() && live < configs.size,
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("全部启动") }
             }
         }
         Spacer(Modifier.height(12.dp))
-        CardBox("运行参数") {
-            OutlinedTextField(
-                value = portText,
-                onValueChange = { onPort(it.filter { c -> c.isDigit() }.take(5)) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("端口") },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                shape = RoundedCornerShape(12.dp),
-                maxLines = 1,
-            )
+        CardBox("新增实例") {
+            Box {
+                OutlinedButton(onClick = { showModels = true }, shape = RoundedCornerShape(10.dp)) {
+                    Text(addModel?.name ?: "选择模型", color = Mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                DropdownMenu(expanded = showModels, onDismissRequest = { showModels = false }) {
+                    models.forEach { f ->
+                        DropdownMenuItem(text = { Text(f.name) }, onClick = { onAddModel(f); showModels = false })
+                    }
+                }
+            }
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = addPort,
+                    onValueChange = { onAddPort(it.filter { c -> c.isDigit() }.take(5)) },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("端口（空=自动，默认 8081）") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    maxLines = 1,
+                )
+            }
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("GPU 加速（Vulkan，-ngl 99）", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        if (gpuOk) "已检测到 Vulkan 设备，默认开启；启动失败会自动回退 CPU"
-                        else "当前 llama-server 没有 GPU 后端（仅 CPU），开关不可用",
+                        if (gpuOk) "已检测到 Vulkan 设备，默认开启；失败自动回退 CPU"
+                        else "当前 llama-server 没有 GPU 后端（仅 CPU）",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (gpuOk) Mint else Dim,
                     )
                 }
                 Switch(checked = gpu, onCheckedChange = onGpu, enabled = gpuOk)
             }
-            Text(
-                "改动端口后需重启服务；模型名会简化为 " + (Engine.models().firstOrNull()?.let { Engine.shortName(it) } ?: "local"),
-                style = MaterialTheme.typography.bodySmall,
-                color = Dim,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+            Button(onClick = onAdd, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 10.dp)) {
+                Text("添加并启动")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        CardBox("统一入口 · 多模型聚合") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("一个端口拿到全部模型", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        when {
+                            gatewayRunning -> "已运行 ${DesktopGateway.baseUrl}"
+                            gatewayError != null -> "启动失败：$gatewayError"
+                            gatewayOn -> "有实例运行时会自动开启"
+                            else -> "关闭后只能逐个实例端口访问"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            gatewayError != null -> MaterialTheme.colorScheme.error
+                            gatewayRunning -> Mint
+                            else -> Dim
+                        },
+                    )
+                }
+                Switch(checked = gatewayOn, onCheckedChange = onGatewayOn)
+            }
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = gatewayPortText,
+                    onValueChange = { onGatewayPortText(it.filter { c -> c.isDigit() }.take(5)) },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("网关端口") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(onClick = onGatewayPort, shape = RoundedCornerShape(10.dp)) { Text("应用") }
+            }
+            if (gatewayRunning) {
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            java.awt.Toolkit.getDefaultToolkit().systemClipboard
+                                .setContents(java.awt.datatransfer.StringSelection(DesktopGateway.baseUrl), null)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("复制 Base URL") }
+                    Text(
+                        "${configs.count { it.phase == "运行中" }} 个模型：${configs.filter { it.phase == "运行中" }.joinToString("、") { it.alias }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dim,
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
         CardBox("访问控制") {
@@ -721,7 +899,8 @@ private fun ColumnScope.ServePane(
                 Column(Modifier.weight(1f)) {
                     Text("允许局域网访问", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        if (lan) "绑定 0.0.0.0，同网段设备可访问" else "仅本机 127.0.0.1 可访问",
+                        if (lan) "网关与实例都绑 0.0.0.0，同网段可访问（改完自动重启）"
+                        else "仅本机 127.0.0.1 可访问",
                         style = MaterialTheme.typography.bodySmall,
                         color = Dim,
                     )
@@ -733,7 +912,7 @@ private fun ColumnScope.ServePane(
                 value = apiKey,
                 onValueChange = onApiKey,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("API Key（留空则不鉴权）") },
+                label = { Text("API Key（留空则不鉴权，开启局域网自动生成）") },
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 shape = RoundedCornerShape(12.dp),
                 maxLines = 1,
@@ -749,26 +928,29 @@ private fun ColumnScope.ServePane(
                     shape = RoundedCornerShape(10.dp),
                 ) { Text("复制") }
             }
+            if (lan) {
+                val ip = Engine.lanIp()
+                Text(
+                    "局域网：http://${ip ?: "无可用网卡"}:$gatewayPort/v1",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = Mint,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
             Text(
-                "密钥只在开启局域网（绑定 0.0.0.0）时生效；本机 127.0.0.1 访问不需要，/v1/models 可直接取。HTTP 明文，只在内网使用。" +
-                    "公网调试请在路由器把端口转发到本机，或用 cloudflared / frp / ssh -R 建隧道，并保留 API Key。",
+                "公开接口为明文 HTTP，务必保留 API Key；公网调试请用端口转发或 cloudflared / frp / ssh -R。" +
+                    "改动端口或局域网开关后实例会自动重启以生效。",
                 style = MaterialTheme.typography.bodySmall,
                 color = Dim,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
         Spacer(Modifier.height(12.dp))
-        CardBox("可用接口") {
-            listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/audio/transcriptions").forEach {
-                Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 3.dp))
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        UpdateCard()
-        Spacer(Modifier.height(12.dp))
-        CardBox("日志") {
+        CardBox("实例日志") {
+            val log = configs.lastOrNull()?.log?.takeLast(60)?.joinToString("\n").orEmpty()
             Text(
-                log.takeLast(80).joinToString("\n").ifBlank { "等待启动" },
+                log.ifBlank { "暂无输出" },
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -776,26 +958,23 @@ private fun ColumnScope.ServePane(
             )
         }
         Spacer(Modifier.height(12.dp))
+        UpdateCard()
+        Spacer(Modifier.height(12.dp))
         CardBox("运行/报错日志") {
-            var appLog by remember { mutableStateOf(Engine.appLogText()) }
+            var fileLog by remember { mutableStateOf(Engine.appLogText()) }
             LaunchedEffect(Unit) {
                 while (true) {
-                    appLog = Engine.appLogText()
+                    fileLog = Engine.appLogText()
                     kotlinx.coroutines.delay(1500)
                 }
             }
             Text(
-                appLog.takeLast(120).ifBlank { "暂无记录" },
+                (appLog.takeLast(20).joinToString("\n") + "\n" + fileLog).trim().ifBlank { "暂无记录" },
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
             )
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onStart, shape = RoundedCornerShape(12.dp)) { Text("启动服务") }
-            OutlinedButton(onClick = onStop, shape = RoundedCornerShape(12.dp)) { Text("停止") }
         }
         Spacer(Modifier.height(20.dp))
     }

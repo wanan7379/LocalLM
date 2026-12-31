@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var baseUrl = Config.baseUrl
     @State private var apiKey = Config.apiKey
     @State private var model = Config.model
+    @State private var search = Config.webSearch
     @State private var models: [String] = []
     @State private var status = "未连接"
     @State private var showSettings = false
@@ -58,10 +59,11 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView(baseUrl: $baseUrl, apiKey: $apiKey, model: $model,
-                             models: models, status: $status) {
+                             search: $search, models: models, status: $status) {
                     Config.baseUrl = baseUrl
                     Config.apiKey = apiKey
                     Config.model = model
+                    Config.webSearch = search
                     Task { await connect() }
                 }
             }
@@ -92,7 +94,7 @@ struct ContentView: View {
         Task {
             defer { busy = false }
             do {
-                let reply = try await ChatApi.chat(baseUrl: baseUrl, key: apiKey, model: model, messages: turns)
+                let reply = try await ChatApi.chat(baseUrl: baseUrl, key: apiKey, model: model, messages: turns, webSearch: search)
                 if !reply.reasoning.isEmpty {
                     messages.append(ChatMessage(role: .reasoning, content: reply.reasoning))
                 }
@@ -135,6 +137,7 @@ private struct SettingsView: View {
     @Binding var baseUrl: String
     @Binding var apiKey: String
     @Binding var model: String
+    @Binding var search: Bool
     let models: [String]
     @Binding var status: String
     let onSave: () -> Void
@@ -159,6 +162,11 @@ private struct SettingsView: View {
                             ForEach(models, id: \.self) { Text($0).tag($0) }
                         }
                     }
+                }
+                Section("联网搜索") {
+                    Toggle("让模型先联网搜索", isOn: $search)
+                    Text("由服务端网关执行 DuckDuckGo 搜索，再把结果注入上下文；关闭后纯本地回答。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
                     Text(status).font(.caption).foregroundStyle(.secondary)

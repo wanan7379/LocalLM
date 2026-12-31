@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -210,7 +211,12 @@ fun ChatScreen(vm: AppViewModel) {
             }
         }
 
-        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box {
             OutlinedButton(
                 onClick = { showModels = true },
                 shape = RoundedCornerShape(50),
@@ -277,6 +283,17 @@ fun ChatScreen(vm: AppViewModel) {
                     )
                 }
             }
+            }
+            var search by remember { mutableStateOf(ServerManager.webSearch()) }
+            FilterChip(
+                selected = search,
+                onClick = {
+                    search = !search
+                    vm.setWebSearch(search)
+                    vm.toast(if (search) "联网搜索已开启：对话前会先搜一次" else "联网搜索已关闭")
+                },
+                label = { Text(if (search) "联网：开" else "联网：关", style = MaterialTheme.typography.bodySmall) },
+            )
         }
 
         if (messages.isEmpty()) {

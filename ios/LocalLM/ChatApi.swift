@@ -23,6 +23,7 @@ private struct ChatRequest: Encodable {
     let max_tokens: Int
     let chat_template_kwargs: Template
     let reasoning_format: String
+    let web_search: Bool
 
     struct Template: Encodable { let enable_thinking: Bool }
 
@@ -64,7 +65,7 @@ struct ChatApi {
         return try JSONDecoder().decode(ModelList.self, from: data).data.map(\.id)
     }
 
-    static func chat(baseUrl: String, key: String, model: String, messages: [ChatMessage]) async throws -> ChatReply {
+    static func chat(baseUrl: String, key: String, model: String, messages: [ChatMessage], webSearch: Bool = false) async throws -> ChatReply {
         guard let url = URL(string: baseUrl + "/chat/completions") else { throw URLError(.badURL) }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -79,7 +80,8 @@ struct ChatApi {
             temperature: 0.7,
             max_tokens: 768,
             chat_template_kwargs: .init(enable_thinking: true),
-            reasoning_format: "deepseek"
+            reasoning_format: "deepseek",
+            web_search: webSearch
         )
         req.httpBody = try JSONEncoder().encode(body)
         let (data, resp) = try await URLSession.shared.data(for: req)

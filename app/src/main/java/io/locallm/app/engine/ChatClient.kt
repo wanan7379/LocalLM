@@ -42,6 +42,7 @@ object ChatClient {
         model: String = "local",
         temperature: Double = 0.7,
         maxTokens: Int = 768,
+        webSearch: Boolean = false,
         onReasoning: (String) -> Unit,
         onText: (String) -> Unit,
     ): String {
@@ -87,6 +88,7 @@ object ChatClient {
             // reasoning_format 让  thinking 内容走 reasoning_content 字段；不支持的模型会忽略
             .put("chat_template_kwargs", JSONObject().put("enable_thinking", true))
             .put("reasoning_format", "deepseek")
+            .apply { if (webSearch) put("web_search", true) }
             .toString()
 
         val req = Request.Builder()

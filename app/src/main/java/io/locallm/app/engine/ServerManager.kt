@@ -47,6 +47,13 @@ object ServerManager {
 
     fun lanEnabled(): Boolean = App.ctx.getSharedPreferences(PREF, 0).getBoolean("lan", false)
 
+    /** 联网搜索开关：开启后对话请求带 web_search=true，由网关执行搜索并注入上下文 */
+    fun webSearch(): Boolean = App.ctx.getSharedPreferences(PREF, 0).getBoolean("web_search", false)
+
+    fun setWebSearch(value: Boolean) {
+        App.ctx.getSharedPreferences(PREF, 0).edit().putBoolean("web_search", value).apply()
+    }
+
     fun setLan(enabled: Boolean) {
         App.ctx.getSharedPreferences(PREF, 0).edit().putBoolean("lan", enabled).apply()
     }

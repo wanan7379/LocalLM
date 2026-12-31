@@ -319,6 +319,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Gateway.restart()
     }
 
+    fun setWebSearch(enabled: Boolean) = ServerManager.setWebSearch(enabled)
+
     // ---------------- 自动更新（GitHub Releases） ----------------
 
     val update = io.locallm.app.update.UpdateManager.state
@@ -527,6 +529,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ServerManager.baseUrlFor(model),
                         turns,
                         model = model,
+                        webSearch = ServerManager.webSearch(),
                         onReasoning = { r ->
                             reasonBuf.append(r)
                             updateLast(textBuf.toString(), reasonBuf.toString())

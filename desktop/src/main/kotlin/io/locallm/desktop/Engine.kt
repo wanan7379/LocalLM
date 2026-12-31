@@ -30,10 +30,30 @@ object Engine {
         return if (gpu && vk.exists()) vk else bin("llama-server")
     }
 
-    private val http = OkHttpClient.Builder()
+    internal val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
+
+    /** GET 一次只关心是否 200，用于实例/网关健康检查 */
+    fun httpOk(url: String): Boolean = try {
+        http.newCall(Request.Builder().url(url).build()).execute().use { it.isSuccessful }
+    } catch (_: Exception) {
+        false
+    }
+
+    /** GET 文本（联网搜索用），带浏览器 UA */
+    fun fetchText(url: String, timeoutSec: Long = 12): String {
+        val client = http.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
+        val req = Request.Builder().url(url)
+            .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/122 Safari/537.36")
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            resp.body?.string() ?: ""
+        }
+    }
 
     var port: Int = 8080
     var apiKey: String = ""
@@ -200,6 +220,8 @@ object Engine {
     /** 流式对话，块内阻塞；回调在调用线程触发 */
     fun chat(
         turns: List<Turn>,
+        model: String = "local",
+        url: String = baseUrl,
         onReasoning: (String) -> Unit,
         onText: (String) -> Unit,
         onError: (String) -> Unit,
@@ -207,7 +229,7 @@ object Engine {
         val msgs = JSONArray()
         turns.forEach { msgs.put(JSONObject().put("role", it.role).put("content", it.content)) }
         val body = JSONObject()
-            .put("model", "local")
+            .put("model", model)
             .put("messages", msgs)
             .put("stream", true)
             .put("temperature", 0.7)
@@ -217,7 +239,7 @@ object Engine {
             .put("reasoning_format", "deepseek")
             .toString()
         val builder = Request.Builder()
-            .url("$baseUrl/chat/completions")
+            .url("$url/chat/completions")
             .post(body.toRequestBody("application/json".toMediaType()))
         if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
         try {
@@ -274,8 +296,11 @@ object Engine {
     /** whisper 转写（wav），返回文本；stdout 是结果，stderr 是日志，必须分开读 */
     fun transcribe(wav: File, lang: String = "zh"): String {
         val exe = bin("whisper-cli")
+        if (!exe.exists()) {
+            // macOS 包没有 whisper-cli：改用运行中的音频模型（Voxtral 等）走 /v1/chat/completions
+            return transcribeViaModel(wav)
+        }
         val model = whisperModels().firstOrNull() ?: error("未下载 whisper 模型")
-        require(exe.exists()) { "未内置 whisper-cli" }
         val args = listOf(
             exe.absolutePath, "-m", model.absolutePath, "-f", wav.absolutePath,
             "-l", lang, "-nt", "-np", "-t", "4",
@@ -292,6 +317,51 @@ object Engine {
         runCatching { drain.join(500) }
         if (code != 0) appLog("E", "whisper 退出码 $code：${err.takeLast(300)}")
         return cleanTranscript(out)
+    }
+
+    /**
+     * 没有 whisper-cli 的平台（macOS 包）用小体积音频模型转写：
+     * 需要先启动 Voxtral 这类带音频能力的模型，走 chat/completions 的 input_audio。
+     */
+    private fun transcribeViaModel(wav: File): String {
+        val b64 = java.util.Base64.getEncoder().encodeToString(wav.readBytes())
+        val parts = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", "请原样转写这段音频，只输出转写文字，不要解释。"))
+            .put(
+                JSONObject().put("type", "input_audio")
+                    .put("input_audio", JSONObject().put("data", b64).put("format", "wav")),
+            )
+        val msgs = JSONArray().put(JSONObject().put("role", "user").put("content", parts))
+        val body = JSONObject()
+            .put("model", "local")
+            .put("messages", msgs)
+            .put("stream", false)
+            .put("temperature", 0.1)
+            .put("max_tokens", 1024)
+            .toString()
+        val builder = Request.Builder()
+            .url("$baseUrl/chat/completions")
+            .post(body.toRequestBody("application/json".toMediaType()))
+        if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
+        return try {
+            http.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) error("HTTP ${resp.code}: ${text.take(200)}")
+                val obj = JSONObject(text)
+                val content = obj.optJSONArray("choices")?.optJSONObject(0)
+                    ?.optJSONObject("message")?.optString("content", "") ?: ""
+                if (content.isBlank()) {
+                    error("转写失败：请先启动 Voxtral 这类音频模型（macOS 包不带 whisper-cli）")
+                }
+                content.trim()
+            }
+        } catch (e: Exception) {
+            appLog("E", "音频模型转写失败：${e.message}")
+            throw IllegalStateException(
+                "macOS 包未内置 whisper-cli，请先启动 Voxtral 音频模型再转写：${e.message}",
+                e,
+            )
+        }
     }
 
     /** 过滤 whisper / ggml / miniaudio 的非结果行 */
@@ -338,7 +408,7 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases） ----------------
 
-    const val VERSION = "0.9.0"
+    const val VERSION = "0.9.1"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
 

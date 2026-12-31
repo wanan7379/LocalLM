@@ -20,4 +20,10 @@ enum Config {
         get { UserDefaults.standard.string(forKey: kModel) ?? "local" }
         set { UserDefaults.standard.set(newValue, forKey: kModel) }
     }
+
+    /// 联网搜索：由服务端网关执行，客户端只传 web_search=true
+    static var webSearch: Bool {
+        get { UserDefaults.standard.bool(forKey: "locallm.webSearch") }
+        set { UserDefaults.standard.set(newValue, forKey: "locallm.webSearch") }
+    }
 }

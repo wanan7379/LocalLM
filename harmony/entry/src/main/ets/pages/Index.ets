@@ -15,6 +15,7 @@ struct Index {
   @State apiKey: string = Config.apiKey;
   @State model: string = Config.model;
   @State status: string = '未连接';
+  @State webSearch: boolean = Config.webSearch;
   private scroller: Scroller = new Scroller();
 
   async connect(): Promise<void> {
@@ -49,7 +50,7 @@ struct Index {
       }
     });
     try {
-      const reply = await ChatApi.chat(this.baseUrl, this.apiKey, this.model, turns);
+      const reply = await ChatApi.chat(this.baseUrl, this.apiKey, this.model, turns, this.webSearch);
       if (reply.reasoning.length > 0) {
         this.messages.push({ role: 'reasoning', content: reply.reasoning });
       }
@@ -93,6 +94,20 @@ struct Index {
           .onClick(() => { this.connect(); })
       }
       .padding({ left: 12, right: 12, bottom: 6 })
+
+      Row({ space: 8 }) {
+        Text('联网搜索')
+          .fontSize(12)
+          .fontColor('#9AA4B2')
+        Toggle({ type: ToggleType.Switch, isOn: this.webSearch })
+          .onChange((v: boolean) => {
+            this.webSearch = v;
+            Config.webSearch = v;
+          })
+        Blank()
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 6 })
 
       Row({ space: 8 }) {
         TextInput({ text: this.model, placeholder: '模型名，如 qwen2.5-0.5b-instruct' })

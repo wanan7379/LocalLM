@@ -274,6 +274,37 @@ object Gateway {
         }
     }
 
+    /** 联网搜索：body 里 web_search=true 时先搜索再把结果注入 system 消息，字段本身不转发 */
+    private fun withSearch(body: ByteArray, path: String): ByteArray {
+        if (body.isEmpty() || !path.endsWith("/chat/completions")) return body
+        val obj = try {
+            JSONObject(String(body, Charsets.UTF_8))
+        } catch (_: Exception) {
+            return body
+        }
+        val flag = obj.optBoolean("web_search", false) || obj.optBoolean("webSearch", false) ||
+            obj.optBoolean("locallm_web_search", false)
+        obj.remove("web_search")
+        obj.remove("webSearch")
+        obj.remove("locallm_web_search")
+        val plain = obj.toString().toByteArray()
+        if (!flag) return plain
+        val msgs = obj.optJSONArray("messages") ?: return plain
+        val query = (msgs.length() - 1 downTo 0)
+            .mapNotNull { msgs.optJSONObject(it) }
+            .firstOrNull { it.optString("role") == "user" }
+            ?.optString("content", "")
+            ?.takeIf { it.isNotBlank() }
+            ?: return plain
+        val ctx = WebSearch.context(query)
+        if (ctx.isBlank()) return plain
+        val next = org.json.JSONArray().put(JSONObject().put("role", "system").put("content", ctx))
+        for (i in 0 until msgs.length()) next.put(msgs.optJSONObject(i))
+        obj.put("messages", next)
+        AppLog.info("gateway", "联网搜索：${query.take(30)}（注入 ${ctx.length} 字）")
+        return obj.toString().toByteArray()
+    }
+
     private fun forward(
         method: String,
         path: String,
@@ -315,7 +346,7 @@ object Gateway {
         if (wanted.isNotBlank() && !wanted.equals(inst.alias, true)) {
             AppLog.info("gateway", "模型 $wanted → ${inst.alias}:${inst.port}")
         }
-        val forwarded = withThinking(rewriteModel(body, path, inst.alias), path)
+        val forwarded = withSearch(withThinking(rewriteModel(body, path, inst.alias), path), path)
         val url = buildString {
             append("http://127.0.0.1:").append(inst.port).append(path)
             if (query.isNotEmpty()) append('?').append(query)

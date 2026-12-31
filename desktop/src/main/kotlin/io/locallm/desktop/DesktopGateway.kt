@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -125,6 +126,8 @@ object DesktopGateway {
             path == "/" || path == "/v1" -> writeJson(out, 200, info())
             method == "GET" && path in setOf("/v1/models", "/models") -> writeJson(out, 200, models())
             method == "GET" && path in setOf("/health", "/v1/health") -> writeJson(out, 200, health())
+            method == "POST" && path in setOf("/v1/audio/transcriptions", "/audio/transcriptions") ->
+                transcribe(headers, query, body, out)
             else -> forward(method, path, query, headers, body, out)
         }
     }
@@ -202,8 +205,86 @@ object DesktopGateway {
         }
     }
 
-    private fun requestedModel(body: ByteArray, path: String): String {
-        if (body.isEmpty() || !path.contains("chat/completions") && !path.endsWith("/completions") &&
+    /**
+     * OpenAI 兼容语音转写：`multipart/form-data` 传 `file`，或直接把音频字节当 body。
+     * 走 whisper-cli（容器 / Windows / Linux），macOS 包回落到 Voxtral 音频模型。
+     */
+    private fun transcribe(
+        headers: Map<String, String>,
+        query: String,
+        body: ByteArray,
+        out: OutputStream,
+    ) {
+        if (body.isEmpty()) {
+            writeJson(out, 400, err("empty audio body", "invalid_request_error"))
+            return
+        }
+        if (Engine.whisperModels().isEmpty()) {
+            writeJson(
+                out, 503,
+                err("没有 whisper 模型：把 ggml-*.bin 放到 ${Engine.modelsDir}", "service_unavailable"),
+            )
+            return
+        }
+        val type = headers["content-type"].orEmpty()
+        val parts = if (type.startsWith("multipart/form-data", ignoreCase = true)) {
+            parseMultipart(type, body)
+        } else {
+            emptyMap()
+        }
+        val file = parts["file"] ?: parts["audio"]
+        val audio = file?.data ?: body
+        val filename = file?.filename ?: "audio.wav"
+        val lang = textField(parts, "language").ifBlank { queryParam(query, "language") }.ifBlank { "auto" }
+        val format = textField(parts, "response_format").ifBlank { queryParam(query, "response_format") }
+            .ifBlank { "json" }
+        val ext = filename.substringAfterLast('.', "wav").lowercase().take(8)
+        val tmpDir = File(Engine.root, "tmp").apply { mkdirs() }
+        val tmp = File.createTempFile("upload-", ".$ext", tmpDir)
+        try {
+            tmp.writeBytes(audio)
+            val text = Engine.transcribe(tmp, lang)
+            Engine.appLog("I", "语音转写：$filename（${audio.size / 1024} KB，$lang）")
+            if (format == "text") writeText(out, 200, text)
+            else writeJson(out, 200, JSONObject().put("text", text))
+        } catch (e: Exception) {
+            writeJson(out, 500, err(e.message ?: "transcription failed", "server_error"))
+        } finally {
+            runCatching { tmp.delete() }
+        }
+    }
+
+    private class Part(val filename: String?, val data: ByteArray)
+
+    private fun textField(parts: Map<String, Part>, name: String): String =
+        parts[name]?.data?.toString(Charsets.UTF_8)?.trim().orEmpty()
+
+    private fun queryParam(query: String, name: String): String =
+        query.split('&').map { it.split('=', limit = 2) }
+            .firstOrNull { it.size == 2 && it[0] == name }
+            ?.get(1)?.trim().orEmpty()
+
+    /** 极简 multipart 解析：只取字段名、文件名与内容，够 OpenAI 客户端用 */
+    private fun parseMultipart(contentType: String, body: ByteArray): Map<String, Part> {
+        val boundary = Regex("boundary=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+            .find(contentType)?.groupValues?.get(1) ?: return emptyMap()
+        val text = String(body, Charsets.ISO_8859_1)
+        val map = HashMap<String, Part>()
+        text.split("--$boundary").forEach { part ->
+            val sep = part.indexOf("\r\n\r\n")
+            if (sep < 0) return@forEach
+            val head = part.substring(0, sep)
+            val name = Regex("name=\"([^\"]*)\"").find(head)?.groupValues?.get(1) ?: return@forEach
+            val filename = Regex("filename=\"([^\"]*)\"").find(head)?.groupValues?.get(1)
+            var content = part.substring(sep + 4)
+            if (content.endsWith("--")) content = content.dropLast(2)
+            if (content.endsWith("\r\n")) content = content.dropLast(2)
+            map[name] = Part(filename, content.toByteArray(Charsets.ISO_8859_1))
+        }
+        return map
+    }
+
+    private fun requestedModel(body: ByteArray, path: String): String {        if (body.isEmpty() || !path.contains("chat/completions") && !path.endsWith("/completions") &&
             !path.endsWith("/embeddings")
         ) return ""
         return runCatching { JSONObject(String(body, Charsets.UTF_8)).optString("model", "") }.getOrDefault("")
@@ -281,7 +362,7 @@ object DesktopGateway {
         .put("name", "LocalLM gateway")
         .put("version", Engine.VERSION)
         .put("models", MultiServer.running().size)
-        .put("endpoints", JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings")))
+        .put("endpoints", JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/audio/transcriptions")))
 
     private fun isPublic(method: String, path: String): Boolean {
         if (method != "GET" && method != "HEAD") return false
@@ -316,11 +397,20 @@ object DesktopGateway {
         out.write(sb.toString().toByteArray()); out.write(bytes); out.flush()
     }
 
-    private fun writeEmpty(out: OutputStream, code: Int) {
-        val sb = StringBuilder()
+    private fun writeEmpty(out: OutputStream, code: Int) {        val sb = StringBuilder()
         sb.append("HTTP/1.1 ").append(code).append(" No Content\r\nContent-Length: 0\r\n")
         common(sb); sb.append("\r\n")
         out.write(sb.toString().toByteArray()); out.flush()
+    }
+
+    private fun writeText(out: OutputStream, code: Int, text: String) {
+        val bytes = text.toByteArray()
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 ").append(code).append(if (code == 200) " OK" else " ERR").append("\r\n")
+        sb.append("Content-Type: text/plain; charset=utf-8\r\n")
+        sb.append("Content-Length: ").append(bytes.size).append("\r\n")
+        common(sb); sb.append("\r\n")
+        out.write(sb.toString().toByteArray()); out.write(bytes); out.flush()
     }
 
     private val CRLF = "\r\n".toByteArray()

@@ -1,7 +1,7 @@
 # LocalLM
 
 在**自己设备上**跑的大模型：本地推理、OpenAI 兼容接口、给几个链接就能微调。
-Android 与 Windows 双端可用，版本号统一为 **0.7.0**。
+Android 与 Windows 双端可用，版本号统一为 **0.8.0**。
 
 推理内核统一用 [llama.cpp](https://github.com/ggml-org/llama.cpp)，语音转写用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)，
 所以各平台模型行为一致，差异只在壳层与加速后端。
@@ -16,12 +16,14 @@ Android 与 Windows 双端可用，版本号统一为 **0.7.0**。
 - [快速开始](#快速开始)
 - [本地服务](#本地服务)
   - [多实例与自定义端口](#多实例与自定义端口)
+  - [统一入口（多模型聚合）](#统一入口多模型聚合)
   - [模型名](#模型名)
   - [分享给别人用（API Key）](#分享给别人用api-key)
   - [跨公网](#跨公网)
 - [模型](#模型)
 - [多模态](#多模态)
 - [端上训练](#端上训练)
+- [自动更新](#自动更新)
 - [构建](#构建)
 - [目录结构](#目录结构)
 - [已知限制](#已知限制)
@@ -36,6 +38,9 @@ Android 与 Windows 双端可用，版本号统一为 **0.7.0**。
 | 本地推理 | GGUF 完全跑在设备上，零网络依赖，SSE 流式输出 |
 | OpenAI 兼容 | `/v1/chat/completions`、`/completions`、`/models`、`/embeddings`、`/audio/transcriptions` |
 | 多实例 | 每个模型一个进程，端口独立、GPU 开关独立，可同时对外提供多个模型 |
+| 统一入口 | 网关端口（默认 `8080`）聚合所有实例：`/v1/models` 一次列出全部模型，按 `model` 名自动路由 |
+| 线程分摊 | 总核数按实例数平分，多个实例同时跑不会互相抢线程 |
+| 自动更新 | Android 从 GitHub Releases 检查、下载并覆盖安装；Windows 检查后下载安装包 |
 | 自定义端口 | 新增实例时指定；冲突自动 +1 |
 | 模型名简化 | `--alias` 传给 llama-server，`/v1/models` 不再返回绝对路径 |
 | GPU 开关 | 实例级 `-ngl 99`，启动时用 `--list-devices` 探测后端是否可用 |
@@ -54,8 +59,8 @@ Android 与 Windows 双端可用，版本号统一为 **0.7.0**。
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.7.0 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.7.0 | 免安装 zip / MSI，自带 JRE 17，x64 |
+| Android | ✅ 0.8.0 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.8.0 | 免安装 zip / MSI，自带 JRE 17，x64 |
 | Linux / macOS | ⚠️ 部分 | 桌面端同源，替换 `bin/` 下可执行文件即可运行 |
 | iOS | ⏳ 未做 | 需 Xcode 壳 + 自签；商店不接受下载模型与端上训练 |
 | 鸿蒙 NEXT | ⏳ 未做 | 需 ArkTS 重写壳；鸿蒙 4 及以下可用兼容层装 APK |
@@ -71,9 +76,9 @@ GPU 开关与探测已就位，替换成 Vulkan/CUDA 版二进制即生效，详
 
 | 产物 | 用法 |
 | --- | --- |
-| `LocalLM-0.7.0-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
-| `LocalLM-0.7.0-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
-| `LocalLM-0.7.0-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
+| `LocalLM-0.8.0-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
+| `LocalLM-0.8.0-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
+| `LocalLM-0.8.0-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
 
 Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需先卸载（会清数据）。
 
@@ -85,7 +90,7 @@ Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需�
 
 1. 「模型」页下载一个 gguf —— 8 GB 内存推荐 `Qwen2.5-0.5B-Instruct Q4_K_M`（469 MB）
 2. 点「使用」设为当前模型
-3. 「服务」页「新增服务」→ 选模型 → 端口 8080 → 「添加并启动」
+3. 「服务」页「新增服务」→ 选模型 → 端口 8081 → 「添加并启动」
 4. 「对话」页提问；顶部下拉随时换模型
 
 ### Windows
@@ -106,10 +111,36 @@ Android「服务」页：
 - **新增服务**：选模型 → 填端口 → 可选 GPU → 「添加并启动」
 - **实例列表**：每个实例显示「简化名 · 端口 · CPU/GPU · 状态」，可单停、移除
 - **全部停止**：一键收掉所有进程
+- **端口**：实例端口从 `8081` 起，与网关端口（`8080`）冲突或已被占用时自动 +1
+- **线程**：每个实例的线程数 = 设备核数 ÷ 实例数（上限 6），避免多实例同时抢满 CPU
 
 端口冲突时会自动往后找可用端口。实例间互不影响：一个模型加载失败不会影响其他实例。
 
 Windows 端当前为单实例 + 自定义端口 + 简化模型名 + GPU 开关，多实例在下一版补齐。
+
+### 统一入口（多模型聚合）
+
+以前每个 `llama-server` 只认识自己的模型，所以连哪个端口就只能看到一个模型。
+0.8.0 在 App 内加了一个轻量网关（默认 `8080`），对外只暴露一个入口：
+
+- 有实例启动时网关自动开启，「服务」页可以改端口、关闭、复制 Base URL
+- `GET /v1/models` 合并所有运行中实例的简化名
+- `POST /v1/chat/completions` 读取请求体里的 `model`，转发到对应实例；SSE 边收边发，不缓冲
+- 未知的 `model`（例如 `local`）回落到第一个运行中的实例
+- 鉴权、局域网开关与实例一致：开 `0.0.0.0` 后同网段可用，带 `Authorization: Bearer <key>`
+
+```bash
+curl http://127.0.0.1:8080/v1/models
+# {"object":"list","data":[
+#   {"id":"qwen2.5-0.5b-instruct","port":8081,...},
+#   {"id":"llama-3.2-1b-instruct","port":8082,...}]}
+
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"qwen2.5-0.5b-instruct","messages":[{"role":"user","content":"你好"}]}'
+```
+
+实例端口仍然可以单独访问（每个端口只认自己的模型），适合排查问题。
 
 ### 模型名
 
@@ -122,6 +153,7 @@ curl http://127.0.0.1:8080/v1/models
 ```
 
 调用时 `model` 字段填这个简化名即可，填 `local` 也能被接受。
+连着网关（`8080`）时，`/v1/models` 返回的是所有运行中实例的简化名合集。
 
 ### 分享给别人用（API Key）
 
@@ -224,6 +256,20 @@ curl http://192.168.1.23:8080/v1/chat/completions \
 
 ---
 
+## 自动更新
+
+两端都从同一份 GitHub Releases 取版本，不再手动对版本号：
+
+- **Android**：「模型 → 版本与更新」会检查 `api.github.com/repos/wanan7379/LocalLM/releases/latest`，
+  和 `versionName` 逐段比较；有新版就下载 release 里的 `.apk`，经 `FileProvider` 拉起系统安装器覆盖安装
+  （首次需要在系统里允许「安装未知应用」）。
+- **Windows**：「服务 → 版本与更新」检查后下载 `.msi`（没有 MSI 时退回 `.zip`）到 `~/Downloads`，
+  然后交给系统默认方式打开安装。
+
+检查失败常见原因：网络不通 GitHub API、代理拦截、当前版本已是最新。
+
+---
+
 ## 构建
 
 ### Android
@@ -285,8 +331,8 @@ Windows 发行包 = `LocalLM.jar` + 内置 JRE + `bin/` + `models/` + 启动脚�
 ### 打包 MSI
 
 ```bash
-python3 scripts/gen-wxs.py dist/LocalLM-0.7.0-win64.msi   # 递归生成 wxs
-wixl -o dist/LocalLM-0.7.0-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
+python3 scripts/gen-wxs.py dist/LocalLM-0.8.0-win64.msi   # 递归生成 wxs
+wixl -o dist/LocalLM-0.8.0-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
 ```
 
 Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs。
@@ -332,6 +378,7 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 生�
 - Android 仅 `arm64-v8a`，x86 模拟器无法运行
 - 两端发行包为 CPU 后端，GPU 需自行替换二进制
 - Windows 端多实例待补齐（当前单实例 + 端口/别名/GPU）
+- 统一入口网关目前只在 Android 端（Windows 端单实例，直连端口即可）
 - Android 端多实例受内存限制：同时加载多个 3B 模型会 OOM，建议 1 个大模型或 2 个小模型
 - 训练只支持全参微调，不支持 LoRA
 - 切换模型不会自动迁移正在进行的对话上下文

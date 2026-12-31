@@ -39,6 +39,7 @@ object ChatClient {
     fun chat(
         baseUrl: String,
         turns: List<ChatTurn>,
+        model: String = "local",
         temperature: Double = 0.7,
         maxTokens: Int = 768,
         onReasoning: (String) -> Unit,
@@ -77,7 +78,7 @@ object ChatClient {
         }
 
         val body = JSONObject()
-            .put("model", "local")
+            .put("model", model)
             .put("messages", arr)
             .put("stream", true)
             .put("temperature", temperature)

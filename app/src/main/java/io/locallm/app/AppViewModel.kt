@@ -12,6 +12,7 @@ import io.locallm.app.chat.ChatSession
 import io.locallm.app.chat.ChatStore
 import io.locallm.app.engine.ChatClient
 import io.locallm.app.engine.ChatTurn
+import io.locallm.app.engine.Gateway
 import io.locallm.app.engine.GgufMeta
 import io.locallm.app.engine.ModelInfo
 import io.locallm.app.engine.ModelStore
@@ -217,18 +218,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun gpuAvailable(): Boolean = ServerManager.gpuAvailable()
 
+    // ---------------- 统一入口网关 ----------------
+
+    val gateway = Gateway.status
+
+    fun setGateway(enabled: Boolean) {
+        Gateway.setEnabled(enabled)
+        Gateway.sync()
+    }
+
+    fun setGatewayPort(port: Int) {
+        Gateway.setPort(port)
+        Gateway.restart()
+    }
+
+    /** 局域网开关会影响网关绑定地址，需要重开监听 */
+    fun setLan(enabled: Boolean) {
+        ServerManager.setLan(enabled)
+        Gateway.restart()
+    }
+
+    // ---------------- 自动更新（GitHub Releases） ----------------
+
+    val update = io.locallm.app.update.UpdateManager.state
+
+    val appVersion: String get() = io.locallm.app.update.UpdateManager.versionName
+
+    fun checkUpdate() = io.locallm.app.update.UpdateManager.check()
+
+    fun installUpdate() = io.locallm.app.update.UpdateManager.install(getApplication())
+
+    fun openReleasePage() = io.locallm.app.update.UpdateManager.openPage(getApplication())
+
     private suspend fun ensureServer(): Boolean {
-        if (ServerManager.anyRunning) return true
+        // 只要有一个实例在跑，网关就能把请求转过去
+        if (ServerManager.instances.value.any { it.running }) return true
         val model = _active.value ?: return false
-        val inst = ServerManager.instances.value.firstOrNull { it.model == model }
-            ?: ServerManager.add(model, 8080, ServerManager.gpuAvailable())
+        val inst = ServerManager.instances.value
+            .firstOrNull { it.model == model && it.phase != ServerManager.Phase.ERROR }
+            ?: ServerManager.add(model, Gateway.port() + 1, ServerManager.gpuAvailable())
         EngineService.start(getApplication())
         ServerManager.start(inst.id)
         var waited = 0
         while (waited < 180_000) {
+            if (ServerManager.instances.value.any { it.running }) return true
             when (ServerManager.instances.value.firstOrNull { it.id == inst.id }?.phase) {
-                ServerManager.Phase.RUNNING -> return true
-                ServerManager.Phase.ERROR, ServerManager.Phase.STOPPED -> return false
+                ServerManager.Phase.ERROR, ServerManager.Phase.STOPPED, null -> return false
                 else -> {
                     delay(500)
                     waited += 500
@@ -392,6 +427,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ChatClient.chat(
                         ServerManager.baseUrl,
                         turns,
+                        model = ServerManager.chatModel(),
                         onReasoning = { r ->
                             reasonBuf.append(r)
                             updateLast(textBuf.toString(), reasonBuf.toString())

@@ -227,4 +227,83 @@ object Engine {
     } catch (_: Exception) {
         null
     }
+
+    // ---------------- 自动更新（GitHub Releases） ----------------
+
+    const val VERSION = "0.8.0"
+    private const val REPO = "wanan7379/LocalLM"
+    const val RELEASES = "https://github.com/$REPO/releases/latest"
+
+    data class UpdateInfo(
+        val tag: String,
+        val version: String,
+        val notes: String,
+        val page: String,
+        val asset: String?,
+        val assetName: String?,
+    )
+
+    fun checkUpdate(): Result<UpdateInfo> = runCatching {
+        val req = Request.Builder()
+            .url("https://api.github.com/repos/$REPO/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "LocalLM/$VERSION")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val obj = JSONObject(resp.body!!.string())
+            val tag = obj.optString("tag_name").ifBlank { "v0.0.0" }
+            val urls = LinkedHashMap<String, String>()
+            val assets = obj.optJSONArray("assets") ?: JSONArray()
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                urls[a.optString("name")] = a.optString("browser_download_url")
+            }
+            val picked = urls.entries.firstOrNull { it.key.endsWith(".msi", true) }
+                ?: urls.entries.firstOrNull { it.key.endsWith(".zip", true) }
+            UpdateInfo(
+                tag = tag,
+                version = tag.removePrefix("v").removePrefix("V"),
+                notes = obj.optString("body", "").take(500),
+                page = obj.optString("html_url", RELEASES),
+                asset = picked?.value,
+                assetName = picked?.key,
+            )
+        }
+    }
+
+    fun newer(remote: String, local: String): Boolean {
+        val a = remote.split('.', '-', '+').mapNotNull { it.toIntOrNull() }
+        val b = local.split('.', '-', '+').mapNotNull { it.toIntOrNull() }
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+
+    /** 下载到 ~/Downloads，交给系统安装器打开 */
+    fun downloadUpdate(info: UpdateInfo, onProgress: (String) -> Unit): File {
+        val url = info.asset ?: error("该版本没有 Windows 安装包资产")
+        val dir = File(System.getProperty("user.home"), "Downloads").apply { mkdirs() }
+        val dest = File(dir, info.assetName ?: url.substringAfterLast('/'))
+        download(url, dest) { got, total ->
+            onProgress(
+                if (total > 0) "下载中 ${got * 100 / total}%"
+                else "下载中 ${got / 1024 / 1024} MB",
+            )
+        }
+        return dest
+    }
+
+    fun openFile(file: File) {
+        if (java.awt.Desktop.isDesktopSupported()) java.awt.Desktop.getDesktop().open(file)
+    }
+
+    fun openUrl(url: String) {
+        if (java.awt.Desktop.isDesktopSupported()) {
+            java.awt.Desktop.getDesktop().browse(java.net.URI(url))
+        }
+    }
 }

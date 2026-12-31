@@ -75,6 +75,15 @@ object ServerManager {
         return name.take(32).ifBlank { base.lowercase().take(32) }
     }
 
+    /** alias 要在网关里唯一，否则 /v1/chat/completions 按名字路由会串台 */
+    private fun uniqueAlias(base: String): String {
+        val used = _instances.value.map { it.alias }.toSet()
+        if (base !in used) return base
+        var i = 2
+        while ("$base-$i" in used) i++
+        return "$base-$i"
+    }
+
     private val _instances = MutableStateFlow<List<Instance>>(emptyList())
     val instances: StateFlow<List<Instance>> = _instances.asStateFlow()
 
@@ -84,8 +93,18 @@ object ServerManager {
     fun primary(): Instance? =
         _instances.value.firstOrNull { it.running } ?: _instances.value.firstOrNull()
 
-    /** 兼容旧调用：默认实例的地址 */
-    val baseUrl: String get() = primary()?.baseUrl ?: "http://127.0.0.1:8080/v1"
+    /**
+     * 对外地址：网关开着就用网关（所有实例的模型都在这里），否则退回第一个实例。
+     * 这样 App 内对话和外部客户端走的是同一个入口。
+     */
+    val baseUrl: String
+        get() = when {
+            Gateway.running && anyRunning -> "http://127.0.0.1:${Gateway.port()}/v1"
+            else -> primary()?.baseUrl ?: "http://127.0.0.1:${Gateway.DEFAULT_PORT}/v1"
+        }
+
+    /** 对话用的模型名：默认实例的 alias，网关据此路由 */
+    fun chatModel(): String = primary()?.alias ?: "local"
 
     private val runners = HashMap<String, ProcRunner>()
     private val logs = HashMap<String, StringBuilder>()
@@ -118,11 +137,12 @@ object ServerManager {
     fun add(model: File, port: Int, gpu: Boolean): Instance {
         val taken = _instances.value.map { it.port }.toSet()
         var p = port
-        while (taken.contains(p)) p++
+        // 网关占用的端口不能分配给实例，否则 /v1/models 聚合会被实例顶掉
+        while (taken.contains(p) || p == Gateway.port()) p++
         val inst = Instance(
             id = "${model.name}-$p",
             model = model,
-            alias = shortName(model),
+            alias = uniqueAlias(shortName(model)),
             port = p,
             gpu = gpu,
         )
@@ -137,13 +157,15 @@ object ServerManager {
         logs.remove(id)
     }
 
-    fun start(id: String, ctxSize: Int = 2048, threads: Int = defaultThreads()) {
+    fun start(id: String, ctxSize: Int = 2048, threads: Int = threadsFor()) {
         val inst = _instances.value.firstOrNull { it.id == id } ?: return
         if (inst.phase == Phase.STARTING || inst.phase == Phase.RUNNING) return
         val key = apiKey().trim()
         val lan = lanEnabled()
         logs[id] = StringBuilder()
         update(id, phase = Phase.STARTING, message = "加载中…")
+        // 有实例要跑就顺手把统一入口拉起来，多个实例的模型就能被一起列出来
+        Gateway.sync()
 
         val args = buildList {
             add("-m"); add(inst.model.absolutePath)
@@ -191,12 +213,14 @@ object ServerManager {
     fun stop(id: String) {
         runners.remove(id)?.stop()
         update(id, phase = Phase.STOPPED, message = null)
+        // 全停了就没必要继续占着统一入口
+        if (!anyRunning) Gateway.stop()
     }
 
     /** 兼容旧调用：启动一个默认实例 */
-    fun start(model: File, ctxSize: Int = 2048, threads: Int = defaultThreads(), mmproj: File? = null) {
+    fun start(model: File, ctxSize: Int = 2048, threads: Int = threadsFor(), mmproj: File? = null) {
         val exists = _instances.value.firstOrNull { it.model == model }
-        val inst = exists ?: add(model, 8080, false)
+        val inst = exists ?: add(model, Gateway.port() + 1, false)
         start(inst.id, ctxSize, threads)
     }
 
@@ -233,5 +257,15 @@ object ServerManager {
     fun defaultThreads(): Int {
         val n = Runtime.getRuntime().availableProcessors()
         return n.coerceIn(2, 6)
+    }
+
+    /**
+     * 单个实例的线程数：按当前实例数分摊总核数。
+     * 以前每个实例都抢 cores 个线程，开两个以上就互相踩，表现就是“连上了但非常卡”。
+     */
+    fun threadsFor(): Int {
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val busy = _instances.value.count { it.phase == Phase.RUNNING || it.phase == Phase.STARTING } + 1
+        return (cores / busy).coerceIn(1, 6)
     }
 }

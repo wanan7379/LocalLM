@@ -195,7 +195,7 @@ fun main() = application {
             Engine.stopServer()
             exitApplication()
         },
-        title = "LocalLM 0.7.0 · 本地模型",
+        title = "LocalLM ${Engine.VERSION} · 本地模型",
     ) {
         MaterialTheme(colorScheme = Scheme) {
             Surface(Modifier.fillMaxSize(), color = Bg) {
@@ -216,7 +216,7 @@ fun main() = application {
                             modifier = Modifier.padding(start = 20.dp, bottom = 4.dp),
                         )
                         Text(
-                            "版本 0.7.0 · 设备内推理",
+                            "版本 ${Engine.VERSION} · 设备内推理",
                             style = MaterialTheme.typography.bodySmall,
                             color = Dim,
                             modifier = Modifier.padding(start = 20.dp, bottom = 18.dp),
@@ -727,6 +727,8 @@ private fun ColumnScope.ServePane(
             }
         }
         Spacer(Modifier.height(12.dp))
+        UpdateCard()
+        Spacer(Modifier.height(12.dp))
         CardBox("日志") {
             Text(
                 log.takeLast(80).joinToString("\n").ifBlank { "等待启动" },
@@ -742,6 +744,63 @@ private fun ColumnScope.ServePane(
             OutlinedButton(onClick = onStop, shape = RoundedCornerShape(12.dp)) { Text("停止") }
         }
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun UpdateCard() {
+    var text by remember { mutableStateOf("当前版本 ${Engine.VERSION}") }
+    var info by remember { mutableStateOf<Engine.UpdateInfo?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    CardBox("版本与更新") {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = Dim)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    busy = true
+                    text = "检查中…"
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) { Engine.checkUpdate() }
+                        busy = false
+                        r.onSuccess { u ->
+                            if (Engine.newer(u.version, Engine.VERSION)) {
+                                info = u
+                                text = "发现新版本 ${u.tag}（当前 ${Engine.VERSION}）"
+                            } else {
+                                info = null
+                                text = "已是最新 ${Engine.VERSION}"
+                            }
+                        }.onFailure { text = "检查失败：${it.message}" }
+                    }
+                },
+                enabled = !busy,
+                shape = RoundedCornerShape(10.dp),
+            ) { Text("检查更新") }
+            val u = info
+            if (u != null) {
+                Button(
+                    onClick = {
+                        busy = true
+                        text = "开始下载…"
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) {
+                                runCatching { Engine.downloadUpdate(u) { msg -> ui { text = msg } } }
+                            }
+                            busy = false
+                            r.onSuccess { f ->
+                                text = "已下载 ${f.name}，正在打开安装包…"
+                                runCatching { Engine.openFile(f) }
+                                    .onFailure { text = "打开失败：${it.message}" }
+                            }.onFailure { text = "下载失败：${it.message}" }
+                        }
+                    },
+                    enabled = !busy,
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("下载并安装") }
+            }
+            TextButton(onClick = { Engine.openUrl(u?.page ?: Engine.RELEASES) }) { Text("发布页") }
+        }
     }
 }
 

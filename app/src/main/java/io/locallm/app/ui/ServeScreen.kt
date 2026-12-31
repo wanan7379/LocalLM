@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.locallm.app.AppViewModel
+import io.locallm.app.engine.Gateway
 import io.locallm.app.engine.ServerManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ServeScreen(vm: AppViewModel) {
@@ -58,11 +62,18 @@ fun ServeScreen(vm: AppViewModel) {
 
     var lan by remember { mutableStateOf(ServerManager.lanEnabled()) }
     var key by remember { mutableStateOf(ServerManager.apiKey()) }
-    var portText by remember { mutableStateOf("8080") }
+    var portText by remember { mutableStateOf((Gateway.port() + 1).toString()) }
     var gpu by remember { mutableStateOf(false) }
     var pickedModel by remember { mutableStateOf(models.firstOrNull()) }
     var showModels by remember { mutableStateOf(false) }
-    val gpuOk = remember { vm.gpuAvailable() }
+    var gpuOk by remember { mutableStateOf(false) }
+    var gatewayOn by remember { mutableStateOf(Gateway.enabled()) }
+    var gatewayPortText by remember { mutableStateOf(Gateway.port().toString()) }
+    val gatewayStatus by vm.gateway.collectAsStateWithLifecycle()
+    // 探测要起子进程，放到 IO 线程，别卡住界面
+    LaunchedEffect(Unit) {
+        gpuOk = withContext(Dispatchers.IO) { vm.gpuAvailable() }
+    }
     val running = instances.count { it.running }
 
     val copy: (String) -> Unit = { v ->
@@ -74,7 +85,7 @@ fun ServeScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             "本地服务",
-            "每个模型一个实例，可自定义端口；共 ${instances.size} 个实例",
+            "统一入口 :${gatewayStatus.port} 聚合所有实例的模型；共 ${instances.size} 个实例",
             trailing = {
                 when {
                     running > 0 -> Pill("运行中 · $running")
@@ -125,7 +136,7 @@ fun ServeScreen(vm: AppViewModel) {
                     value = portText,
                     onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("端口（默认 8080，被占用会自动 +1）") },
+                    label = { Text("端口（默认 8081，被占用或与网关冲突会自动 +1）") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     shape = RoundedCornerShape(12.dp),
                     maxLines = 1,
@@ -226,6 +237,85 @@ fun ServeScreen(vm: AppViewModel) {
 
             Spacer(Modifier.height(12.dp))
 
+            SectionCard(title = "统一入口 · 多模型聚合") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "一个端口拿到全部模型",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            when {
+                                gatewayStatus.running ->
+                                    "已运行 http://${if (lan) ServerManager.lanIp() ?: "127.0.0.1" else "127.0.0.1"}:${gatewayStatus.port}/v1"
+                                gatewayStatus.error != null -> "启动失败：${gatewayStatus.error}"
+                                gatewayOn -> "有实例运行时会自动开启"
+                                else -> "关闭后只能逐个实例端口访问"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                gatewayStatus.error != null -> MaterialTheme.colorScheme.error
+                                gatewayStatus.running -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Switch(
+                        checked = gatewayOn,
+                        onCheckedChange = {
+                            gatewayOn = it
+                            vm.setGateway(it)
+                        },
+                    )
+                }
+                Row(
+                    Modifier.padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = gatewayPortText,
+                        onValueChange = { gatewayPortText = it.filter { c -> c.isDigit() }.take(5) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("网关端口") },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        shape = RoundedCornerShape(12.dp),
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val p = gatewayPortText.toIntOrNull()
+                            if (p == null || p !in 1024..65535) {
+                                vm.toast("端口范围 1024-65535")
+                                return@OutlinedButton
+                            }
+                            vm.setGatewayPort(p)
+                            vm.toast("网关端口改为 $p")
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("应用") }
+                }
+                val online = instances.filter { it.running }
+                Text(
+                    if (online.isEmpty()) "还没有运行中的实例"
+                    else "/v1/models 会返回 ${online.size} 个模型：" + online.joinToString("、") { it.alias },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (gatewayStatus.running) {
+                    val host = if (lan) ServerManager.lanIp() ?: "127.0.0.1" else "127.0.0.1"
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { copy("http://$host:${gatewayStatus.port}/v1") },
+                            shape = RoundedCornerShape(10.dp),
+                        ) { Text("复制 Base URL") }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
             SectionCard(title = "分享给别人用") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -240,7 +330,7 @@ fun ServeScreen(vm: AppViewModel) {
                         checked = lan,
                         onCheckedChange = {
                             lan = it
-                            ServerManager.setLan(it)
+                            vm.setLan(it)
                         },
                     )
                 }
@@ -284,8 +374,10 @@ fun ServeScreen(vm: AppViewModel) {
                 }
                 if (lan) {
                     val ip = ServerManager.lanIp()
+                    val p = if (gatewayStatus.running) gatewayStatus.port
+                    else instances.firstOrNull { it.running }?.port ?: Gateway.DEFAULT_PORT
                     Text(
-                        ip?.let { "局域网：http://$it:${instances.firstOrNull()?.port ?: 8080}/v1" }
+                        ip?.let { "局域网：http://$it:$p/v1" }
                             ?: "未获取到局域网 IP（请连 Wi-Fi 或开热点）",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
@@ -317,9 +409,10 @@ fun ServeScreen(vm: AppViewModel) {
                 SelectionContainer {
                     Text(
                         buildString {
-                            val port = instances.firstOrNull()?.port ?: 8080
+                            val port = if (gatewayStatus.running) gatewayStatus.port
+                            else instances.firstOrNull { it.running }?.port ?: Gateway.DEFAULT_PORT
                             val host = if (lan) ServerManager.lanIp() ?: "127.0.0.1" else "127.0.0.1"
-                            val alias = instances.firstOrNull()?.alias ?: "local"
+                            val alias = instances.firstOrNull { it.running }?.alias ?: "local"
                             append("curl http://$host:$port/v1/chat/completions \\\n")
                             append("  -H \"Content-Type: application/json\"")
                             if (key.isNotBlank()) append(" \\\n  -H \"Authorization: Bearer $key\"")

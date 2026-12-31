@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.locallm.app.AppViewModel
 import io.locallm.app.engine.ModelInfo
+import io.locallm.app.update.UpdateManager
 
 private enum class Cat(val label: String) {
     ALL("全部"),
@@ -130,6 +132,11 @@ fun ModelsScreen(vm: AppViewModel) {
     val download by vm.download.collectAsStateWithLifecycle()
     val device by vm.device.collectAsStateWithLifecycle()
     val whisper by vm.whisperModels.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        if (update.phase == UpdateManager.Phase.IDLE) vm.checkUpdate()
+    }
 
     var url by rememberSaveable { mutableStateOf("") }
     var catName by rememberSaveable { mutableStateOf(Cat.ALL.name) }
@@ -164,6 +171,75 @@ fun ModelsScreen(vm: AppViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 3.dp),
                     )
+                }
+                Spacer(Modifier.height(12.dp))
+                SectionCard(title = "版本与更新") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "LocalLM ${vm.appVersion}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Pill(
+                            when (update.phase) {
+                                UpdateManager.Phase.AVAILABLE -> "有新版本"
+                                UpdateManager.Phase.DOWNLOADING -> "${update.progress}%"
+                                UpdateManager.Phase.READY -> "待安装"
+                                UpdateManager.Phase.ERROR -> "失败"
+                                else -> "GitHub Releases"
+                            },
+                            if (update.phase == UpdateManager.Phase.ERROR) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        when (update.phase) {
+                            UpdateManager.Phase.IDLE -> "从 GitHub Releases 检查更新"
+                            UpdateManager.Phase.CHECKING -> "检查中…"
+                            UpdateManager.Phase.LATEST -> "已是最新版本"
+                            UpdateManager.Phase.AVAILABLE ->
+                                "最新 ${update.release?.tag ?: ""}：可下载 APK 直接覆盖安装"
+                            UpdateManager.Phase.DOWNLOADING -> "下载中 ${update.progress}%"
+                            UpdateManager.Phase.READY -> "APK 已下载，点「安装」交给系统安装器"
+                            UpdateManager.Phase.ERROR -> update.message ?: "检查失败"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (update.phase == UpdateManager.Phase.ERROR) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    update.message?.takeIf {
+                        update.phase == UpdateManager.Phase.READY
+                    }?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.checkUpdate() },
+                            enabled = update.phase != UpdateManager.Phase.CHECKING &&
+                                update.phase != UpdateManager.Phase.DOWNLOADING,
+                            shape = RoundedCornerShape(10.dp),
+                        ) { Text("检查更新") }
+                        when (update.phase) {
+                            UpdateManager.Phase.AVAILABLE, UpdateManager.Phase.READY ->
+                                Button(
+                                    onClick = { vm.installUpdate() },
+                                    shape = RoundedCornerShape(10.dp),
+                                ) { Text(if (update.phase == UpdateManager.Phase.READY) "安装" else "下载并安装") }
+
+                            UpdateManager.Phase.DOWNLOADING ->
+                                Button(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) {
+                                    Text("下载中 ${update.progress}%")
+                                }
+
+                            else -> TextButton(onClick = { vm.openReleasePage() }) { Text("发布页") }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 SectionCard(title = "自定义下载") {

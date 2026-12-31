@@ -30,3 +30,6 @@ keystore/
 
 # Kotlin 编译日志
 .kotlin/
+
+# 统一签名文件（按需随仓库分发，见 signing/README.md）
+!signing/**

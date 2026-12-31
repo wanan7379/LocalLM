@@ -107,11 +107,47 @@ object ServerManager {
             else -> primary()?.baseUrl ?: "http://127.0.0.1:${Gateway.DEFAULT_PORT}/v1"
         }
 
+    /**
+     * 指定模型的地址：网关不可用时不能一律退到「第一个实例」，
+     * 否则用户选了第二个模型，请求仍被第一个实例接走（表现就是聚合接口只有第一个模型能用）。
+     */
+    fun baseUrlFor(model: String): String {
+        if (Gateway.running && anyRunning) return "http://127.0.0.1:${Gateway.port()}/v1"
+        val inst = resolve(model) ?: primary()
+        return inst?.baseUrl ?: "http://127.0.0.1:${Gateway.DEFAULT_PORT}/v1"
+    }
+
+    /** 归一化模型名：大小写、空格、下划线、量化后缀都可能不一样 */
+    private fun norm(s: String): String = s.trim().lowercase()
+        .removeSuffix(".gguf")
+        .replace('_', '-')
+
+    /** 把 `foo-2` 这类去重后缀也认成 `foo`，但别把 `qwen2.5` 误拆 */
+    private fun stripSuffix(s: String): String = s.replace(Regex("-\\d+$"), "")
+
+    /** 按 alias / 文件名找实例；找不到返回 null（不要静默回落） */
+    fun resolve(model: String): Instance? {
+        val m = norm(model)
+        if (m.isEmpty() || m == "local" || m == "auto" || m == "default") return null
+        val list = _instances.value
+        fun match(i: Instance): Boolean {
+            val alias = norm(i.alias)
+            val file = norm(i.model.name)
+            val plain = norm(i.model.nameWithoutExtension ?: i.model.name)
+            return alias == m || file == m || plain == m ||
+                stripSuffix(alias) == m || stripSuffix(plain) == m
+        }
+        return list.firstOrNull { it.running && match(it) } ?: list.firstOrNull { match(it) }
+    }
+
     /** 对话用的模型名：用户在聚合模型列表里选的那一个，没选就退回默认实例 */
     fun chatModel(): String {
         val picked = App.ctx.getSharedPreferences(PREF, 0).getString("chat_model", null)
         val running = _instances.value.filter { it.running }
-        picked?.let { p -> running.firstOrNull { it.alias.equals(p, true) }?.let { return it.alias } }
+        picked?.let { p ->
+            running.firstOrNull { norm(it.alias) == norm(p) }?.let { return it.alias }
+            running.firstOrNull { norm(it.model.name) == norm(p) }?.let { return it.alias }
+        }
         return primary()?.alias ?: "local"
     }
 

@@ -210,20 +210,47 @@ object Gateway {
         }
     }
 
-    /** 把模型名映射到实例：先按 alias，再按文件名，最后回落到第一个运行中的实例 */
-    private fun pick(body: ByteArray): ServerManager.Instance? {
+    /** 把模型名映射到实例：按 alias / 文件名精确匹配，只有没写模型或写 local 才回落到第一个 */
+    private fun pick(body: ByteArray, path: String): ServerManager.Instance? {
         val list = ServerManager.instances.value.filter { it.running }
         if (list.isEmpty()) return null
-        val model = try {
+        val model = requestedModel(body, path)
+        if (model.isBlank() || model.equals("local", true) || model.equals("auto", true) ||
+            model.equals("default", true)
+        ) {
+            return list.first()
+        }
+        return ServerManager.resolve(model)?.takeIf { it.running }
+    }
+
+    /** 从 JSON 请求体取 model；multipart（转写）没有 model 就返回空 */
+    private fun requestedModel(body: ByteArray, path: String): String {
+        if (body.isEmpty() || !path.contains("chat/completions") && !path.endsWith("/completions") &&
+            !path.endsWith("/embeddings")
+        ) {
+            return ""
+        }
+        return try {
             JSONObject(String(body, Charsets.UTF_8)).optString("model", "")
         } catch (_: Exception) {
             ""
         }
-        if (model.isNotBlank() && model != "local") {
-            list.firstOrNull { it.alias.equals(model, true) }?.let { return it }
-            list.firstOrNull { it.model.name.equals(model, true) }?.let { return it }
+    }
+
+    /** 把请求体里的 model 改写成目标实例的 alias，避免上游按别名校验时 404 */
+    private fun rewriteModel(body: ByteArray, path: String, alias: String): ByteArray {
+        if (body.isEmpty() || !path.contains("chat/completions") && !path.endsWith("/completions") &&
+            !path.endsWith("/embeddings")
+        ) {
+            return body
         }
-        return list.first()
+        return try {
+            val obj = JSONObject(String(body, Charsets.UTF_8))
+            if (obj.optString("model", "") == alias) body
+            else obj.put("model", alias).toString().toByteArray()
+        } catch (_: Exception) {
+            body
+        }
     }
 
     private fun forward(
@@ -234,8 +261,8 @@ object Gateway {
         body: ByteArray,
         out: OutputStream,
     ) {
-        val inst = pick(body)
-        if (inst == null) {
+        val running = ServerManager.instances.value.filter { it.running }
+        if (running.isEmpty()) {
             writeJson(
                 out,
                 503,
@@ -246,6 +273,28 @@ object Gateway {
             )
             return
         }
+        val wanted = requestedModel(body, path)
+        val inst = pick(body, path)
+        if (inst == null) {
+            val available = org.json.JSONArray(running.map { it.alias })
+            AppLog.info("gateway", "未知模型 $wanted，可用：${running.joinToString { it.alias }}")
+            writeJson(
+                out,
+                404,
+                JSONObject().put(
+                    "error",
+                    JSONObject().put(
+                        "message",
+                        "model '$wanted' is not running; available: ${running.joinToString(", ") { it.alias }}",
+                    ).put("type", "invalid_request_error").put("code", "model_not_found"),
+                ).put("data", available),
+            )
+            return
+        }
+        if (wanted.isNotBlank() && !wanted.equals(inst.alias, true)) {
+            AppLog.info("gateway", "模型 $wanted → ${inst.alias}:${inst.port}")
+        }
+        val forwarded = rewriteModel(body, path, inst.alias)
         val url = buildString {
             append("http://127.0.0.1:").append(inst.port).append(path)
             if (query.isNotEmpty()) append('?').append(query)
@@ -253,8 +302,8 @@ object Gateway {
         val media = headers["content-type"]?.toMediaTypeOrNull()
         val payload = when {
             method == "GET" || method == "HEAD" -> null
-            body.isEmpty() -> ByteArray(0).toRequestBody(media)
-            else -> body.toRequestBody(media)
+            forwarded.isEmpty() -> ByteArray(0).toRequestBody(media)
+            else -> forwarded.toRequestBody(media)
         }
         val builder = Request.Builder().url(url).method(method, payload)
         val key = ServerManager.apiKey().trim()

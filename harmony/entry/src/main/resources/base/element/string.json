@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "app_name", "value": "LocalLM" },
+    { "name": "module_desc", "value": "LocalLM 本地模型对话客户端" },
+    { "name": "ability_desc", "value": "与 LocalLM 服务通信的对话界面" },
+    { "name": "internet_reason", "value": "访问本机或局域网里的 LocalLM 推理服务" }
+  ]
+}

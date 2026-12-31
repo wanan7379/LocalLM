@@ -8,7 +8,11 @@ plugins {
 }
 
 // 本地签名配置：keystore.properties 与 *.jks 均被 .gitignore 忽略，不随仓库分发
-val keystorePropsFile = rootProject.file("keystore.properties")
+// 统一签名文件放在 signing/android/，仓库内复用，不再每次重新生成
+val keystorePropsFile = listOf(
+    rootProject.file("keystore.properties"),
+    rootProject.file("signing/android/keystore.properties"),
+).firstOrNull { it.exists() } ?: rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
         FileInputStream(keystorePropsFile).use { load(it) }
@@ -26,8 +30,8 @@ android {
         applicationId = "io.locallm.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.8.2"
+        versionCode = 14
+        versionName = "0.8.3"
 
         ndk {
             // llama.cpp 原生二进制目前按 arm64 构建（覆盖绝大多数 Android 设备）

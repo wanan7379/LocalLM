@@ -16,6 +16,8 @@ dependencies {
             "win" -> compose.desktop.windows_x64
             "linux-x64" -> compose.desktop.linux_x64
             "linux-arm64" -> compose.desktop.linux_arm64
+            "macos-arm64" -> compose.desktop.macos_arm64
+            "macos-x64" -> compose.desktop.macos_x64
             else -> compose.desktop.currentOs
         }
     )
@@ -40,6 +42,8 @@ val fatJar by tasks.registering(Jar::class) {
             "win" -> "LocalLM-win.jar"
             "linux-x64" -> "LocalLM-linux-x64.jar"
             "linux-arm64" -> "LocalLM-linux-arm64.jar"
+            "macos-arm64" -> "LocalLM-macos-arm64.jar"
+            "macos-x64" -> "LocalLM-macos-x64.jar"
             else -> "LocalLM-linux.jar"
         }
     )

@@ -459,6 +459,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     toast("本地服务未就绪，请到“服务”页查看日志")
                     return@launch
                 }
+                // 网关没起来时按模型名直连对应实例，别把请求一股脑塞给第一个实例
+                if (Gateway.enabled() && ServerManager.anyRunning && !Gateway.running) Gateway.restart()
 
                 // 图片/视频必须交给带 mmproj 的视觉实例，否则 llama-server 会直接 400
                 var model = ServerManager.chatModel()
@@ -522,7 +524,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val reasonBuf = StringBuilder()
                 withContext(Dispatchers.IO) {
                     ChatClient.chat(
-                        ServerManager.baseUrl,
+                        ServerManager.baseUrlFor(model),
                         turns,
                         model = model,
                         onReasoning = { r ->

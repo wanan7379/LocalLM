@@ -1,7 +1,7 @@
 # LocalLM
 
 在**自己设备上**跑的大模型：本地推理、OpenAI 兼容接口、给几个链接就能微调。
-Android、Windows、Linux 三端可用，版本号统一为 **0.8.2**。
+Android、Windows、Linux、macOS、HarmonyOS 五端可用，版本号统一为 **0.8.3**。
 
 推理内核统一用 [llama.cpp](https://github.com/ggml-org/llama.cpp)，语音转写用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)，
 所以各平台模型行为一致，差异只在壳层与加速后端。
@@ -21,14 +21,15 @@ Android、Windows、Linux 三端可用，版本号统一为 **0.8.2**。
   - [模型名](#模型名)
   - [分享给别人用（API Key）](#分享给别人用api-key)
   - [跨公网](#跨公网)
-- [模型](#模型)
+- [模型](#模型)（清单见 [docs/模型列表.md](docs/模型列表.md)）
 - [多模态](#多模态)
 - [端上训练](#端上训练)
 - [自动更新](#自动更新)
 - [构建](#构建)
+- [一键安装脚本](#一键安装脚本linux--macos)
 - [目录结构](#目录结构)
 - [已知限制](#已知限制)
-- [更新日志](#更新日志)
+- [更新日志](#更新日志)（见 [docs/更新日志.md](docs/更新日志.md)）
 - [License](#license)
 
 ---
@@ -62,12 +63,13 @@ Android、Windows、Linux 三端可用，版本号统一为 **0.8.2**。
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.8.2 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.8.2 | 免安装 zip / MSI，自带 JRE 17，x64 |
-| Linux | ✅ 0.8.2 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份，自带 JRE 17 |
-| macOS | ⚠️ 部分 | 桌面端同源，自备 `bin/` 下的 llama-server 即可运行，暂未出包 |
+| Android | ✅ 0.8.3 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.8.3 | 免安装 zip / MSI，自带 JRE 17，x64 |
+| Linux | ✅ 0.8.3 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份，自带 JRE 17 |
+| macOS | ✅ 0.8.3 | `pkg` / `dmg`，Apple Silicon（arm64）与 Intel（x64）各一份，自带 JRE 17 |
+| HarmonyOS NEXT | ⚠️ 0.8.3 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；通过 HTTP 调本机/局域网服务 |
 | iOS | ⏳ 未做 | 需 Xcode 壳 + 自签；商店不接受下载模型与端上训练 |
-| 鸿蒙 NEXT | ⏳ 未做 | 需 ArkTS 重写壳；鸿蒙 4 及以下可用兼容层装 APK |
+| 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
 
 ---
 
@@ -77,25 +79,39 @@ Android、Windows、Linux 三端可用，版本号统一为 **0.8.2**。
 
 | 产物 | 用法 |
 | --- | --- |
-| `LocalLM-0.8.2-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
-| `LocalLM-0.8.2-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
-| `LocalLM-0.8.2-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
-| `LocalLM-0.8.2-linux-x64.deb` / `.rpm` / `.pkg.tar.zst` | Debian/Ubuntu、Fedora/RHEL/openSUSE、Arch 系，装在 `/usr/lib/locallm` |
-| `LocalLM-0.8.2-linux-arm64.deb` / `.rpm` / `.pkg.tar.zst` | 同上，适配 64 位 ARM 机器（如树莓派 4/5、ARM 服务器） |
+| `LocalLM-0.8.3-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
+| `LocalLM-0.8.3-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
+| `LocalLM-0.8.3-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
+| `LocalLM-0.8.3-linux-x64.deb` / `.rpm` / `.pkg.tar.zst` | Debian/Ubuntu、Fedora/RHEL/openSUSE、Arch 系，装在 `/usr/lib/locallm` |
+| `LocalLM-0.8.3-linux-arm64.deb` / `.rpm` / `.pkg.tar.zst` | 同上，适配 64 位 ARM 机器（如树莓派 4/5、ARM 服务器） |
+| `LocalLM-0.8.3-macos-arm64.dmg` / `.pkg` | Apple Silicon（M1/M2/M3/M4），拖入「应用程序」或双击安装 |
+| `LocalLM-0.8.3-macos-x64.dmg` / `.pkg` | Intel Mac |
 
 Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需先卸载（会清数据）。
 
 Linux 安装：
 
 ```bash
-sudo dpkg -i LocalLM-0.8.2-linux-x64.deb          # Debian / Ubuntu
-sudo rpm -i  LocalLM-0.8.2-linux-x64.rpm          # Fedora / RHEL / openSUSE
-sudo pacman -U LocalLM-0.8.2-linux-x64.pkg.tar.zst  # Arch / Manjaro
+sudo dpkg -i LocalLM-0.8.3-linux-x64.deb          # Debian / Ubuntu
+sudo rpm -i  LocalLM-0.8.3-linux-x64.rpm          # Fedora / RHEL / openSUSE
+sudo pacman -U LocalLM-0.8.3-linux-x64.pkg.tar.zst  # Arch / Manjaro
 locallm                                            # 从终端或应用菜单启动
 ```
 
 程序文件在 `/usr/lib/locallm`（只读），模型、日志与会话写在
 `$XDG_DATA_HOME/locallm`（默认 `~/.local/share/locallm`），卸载包不会删数据。
+
+macOS 安装：
+
+```bash
+# 方式一：pkg（推荐，自动装到 /Applications 并处理权限）
+sudo installer -pkg LocalLM-0.8.3-macos-arm64.pkg -target /
+# 方式二：dmg（挂载后把 LocalLM 拖进「应用程序」）
+open LocalLM-0.8.3-macos-arm64.dmg
+```
+
+首次打开会被 Gatekeeper 拦下（未做 Apple 公证），右键「打开」或在
+「系统设置 → 隐私与安全性」里点「仍要打开」。Intel Mac 换成 `macos-x64`。
 
 ---
 
@@ -124,6 +140,20 @@ locallm                                            # 从终端或应用菜单启
 
 无需单独装 JDK（包里带 JRE 17）。x64 包额外带 Vulkan 版 `llama-server`，
 有兼容显卡时 GPU 开关可用；arm64 包只带 CPU 版。
+
+### macOS
+
+1. 双击 `LocalLM-0.8.3-macos-arm64.pkg`（Intel Mac 用 `macos-x64`），或挂载 dmg 拖进「应用程序」
+2. 首次打开右键「打开」放行 Gatekeeper
+3. 「模型」页粘贴 gguf 地址下载，或放进 `~/Library/Application Support/LocalLM/models/`
+4. 「服务」页填端口 → 启动，「对话」「训练」页开始用
+
+### HarmonyOS NEXT
+
+1. 用 DevEco Studio 打开 `harmony/` 工程（Stage 模型，API 12+）
+2. 在 `harmony/entry/src/main/ets/common/Config.ets` 里填服务地址（默认 `http://127.0.0.1:8080/v1`）
+3. 连接真机运行：鸿蒙端只做界面与 HTTP 客户端，推理仍由本机或局域网里的 LocalLM 服务完成
+4. 若要装到手机独立使用，需要先在本机/路由器上跑服务并开放局域网访问 + API Key
 
 ---
 
@@ -258,16 +288,18 @@ curl http://192.168.1.23:8080/v1/chat/completions \
 
 ## 模型
 
-### Android 内置目录（19 个，按体量分组）
+「模型」页内置 20 个下载条目（16 个对话模型 + 3 个视觉 + 1 个音频），另有 3 个 whisper 转写模型，
+全部走 `hf-mirror.com` 镜像。完整清单、体积、量化与选型建议见
+[docs/模型列表.md](docs/模型列表.md)。
 
-| 分类 | 模型 |
+| 分类 | 代表模型 |
 | --- | --- |
-| 轻量 ≤400M | SmolLM2-135M / 360M、Qwen3-0.6B |
+| 轻量 ≤0.6B | SmolLM2-135M / 360M、Qwen3-0.6B |
 | 主力 0.5–1.5B | Qwen2.5-0.5B、Qwen2.5-1.5B、Llama-3.2-1B |
 | 更大 2–3B | Gemma-2-2B、Llama-3.2-3B、Qwen2.5-3B |
 | 代码/推理 | Qwen2.5-Coder-1.5B、DeepSeek-R1-Distill-Qwen-1.5B |
 | 视觉 | SmolVLM-256M、SmolVLM-500M、SmolVLM2-2.2B |
-| 音频 | Voxtral-Mini-3B（约 3 GB，需 ≥4 GB 空闲内存） |
+| 音频 | Voxtral-Mini-3B（约 2.3 GB，需 ≥4 GB 空闲内存） |
 
 也可以粘贴任意 gguf 地址，或从系统文件选择器导入。
 
@@ -284,8 +316,8 @@ curl http://192.168.1.23:8080/v1/chat/completions \
 
 ### 语音转写模型
 
-「模型」页下载 `ggml-tiny.bin`(75 MB) / `ggml-base.bin`(142 MB) / `ggml-small.bin`(466 MB)，
-来源 `https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/`。
+下载 `ggml-tiny.bin`(75 MB) / `ggml-base.bin`(142 MB) / `ggml-small.bin`(466 MB)，来源
+`https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/`。
 
 whisper 模型下载完成后只会刷新语音转写区，**不会**被设为当前对话模型，也不会进入对话模型列表；
 当前选中的 gguf 保持不变。下载后语音转写走本地 `whisper-cli`，不需要加载 3B 音频大模型。
@@ -399,10 +431,12 @@ cmake --build build-win --target llama-server llama-quantize -j
 ### 桌面壳
 
 ```bash
-gradle :desktop:fatJar -PdesktopTarget=win          # Windows
-gradle :desktop:fatJar -PdesktopTarget=linux-x64    # Linux x64
-gradle :desktop:fatJar -PdesktopTarget=linux-arm64  # Linux arm64
-# 产物：desktop/build/libs/LocalLM-{win,linux-x64,linux-arm64}.jar
+gradle :desktop:fatJar -PdesktopTarget=win           # Windows
+gradle :desktop:fatJar -PdesktopTarget=linux-x64     # Linux x64
+gradle :desktop:fatJar -PdesktopTarget=linux-arm64   # Linux arm64
+gradle :desktop:fatJar -PdesktopTarget=macos-arm64   # macOS Apple Silicon
+gradle :desktop:fatJar -PdesktopTarget=macos-x64     # macOS Intel
+# 产物：desktop/build/libs/LocalLM-<目标>.jar
 ```
 
 Windows 发行包 = `LocalLM.jar` + 内置 JRE + `bin/` + `models/` + 启动脚本。
@@ -410,8 +444,8 @@ Windows 发行包 = `LocalLM.jar` + 内置 JRE + `bin/` + `models/` + 启动脚�
 ### 打包 MSI
 
 ```bash
-python3 scripts/gen-wxs.py dist/LocalLM-0.8.2-win64.msi   # 递归生成 wxs
-wixl -o dist/LocalLM-0.8.2-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
+python3 scripts/gen-wxs.py dist/LocalLM-0.8.3-win64.msi   # 递归生成 wxs
+wixl -o dist/LocalLM-0.8.3-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
 ```
 
 Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs。
@@ -420,13 +454,38 @@ Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs�
 
 ```bash
 # 依赖：dpkg-deb、rpmbuild（rpm/rpm-build）、zstd、tar
-scripts/package-linux.sh x64     # 或 arm64；版本号可选，默认取 git 最新 tag
-# 产物：dist/LocalLM-0.8.2-linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}
+scripts/package-linux.sh x64     # 或 arm64
+# 产物：dist/LocalLM-0.8.3-linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}
 ```
 
 脚本按 FHS 布局打包：程序与原生库装到 `/usr/lib/locallm`，启动器 `/usr/bin/locallm`
 以 `-Dlocallm.home=$XDG_DATA_HOME/locallm`、`-Dlocallm.bin=/usr/lib/locallm/bin` 启动 jar，
 因此安装目录只读也能正常下载模型、写日志。
+
+### 打包 macOS（pkg / dmg）
+
+```bash
+# 依赖：xar、cpio、bomutils（mkbom）、hfsprogs、libdmg-hfsplus
+scripts/package-macos.sh arm64   # 或 x64
+# 产物：dist/LocalLM-0.8.3-macos-{arm64,x64}.{pkg,dmg}
+```
+
+macOS 包是自包含的 `LocalLM.app`：内置对应架构的 JRE 17、`llama-server`（Metal 加速）、
+`whisper-cli`，`Contents/Resources` 下放 `bin/` 与 jar。pkg 是 flat package（`xar` + `cpio`），
+dmg 是压缩的 HFS+ 镜像，里面只有 `LocalLM.app` 和「应用程序」快捷方式。
+
+### 鸿蒙应用
+
+```bash
+# 需要 DevEco Studio（含 OpenHarmony SDK 与 hvigor）
+cd harmony
+hvigorw assembleHap --mode module -p product=default
+# 产物：harmony/entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+签名用 `signing/harmony/` 下的配置（见该目录 README）；没有华为开发者证书时可先用
+DevEco 的自动签名。
+
 
 ### 其它 GPU 后端
 
@@ -435,6 +494,27 @@ scripts/package-linux.sh x64     # 或 arm64；版本号可选，默认取 git �
 | Vulkan | `-DGGML_VULKAN=ON` | 发行包默认；NVIDIA/AMD/Intel/Adreno/Mali 通用 |
 | CUDA | `-DGGML_CUDA=ON` | 需 CUDA Toolkit，建议在目标机上编译 |
 | Metal | `-DGGML_METAL=ON` | macOS / iOS |
+
+---
+
+## 一键安装脚本（Linux / macOS）
+
+[scripts/install.sh](scripts/install.sh) 自动识别发行版与 CPU 架构，挑对应的发行包并调用系统包管理器：
+
+```bash
+# 直接装最新版
+curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/install.sh | bash
+
+# 指定版本 / 本地包 / 只看要执行的命令
+./scripts/install.sh --version 0.8.3
+./scripts/install.sh --from ./dist/LocalLM-0.8.3-macos-arm64.pkg
+./scripts/install.sh --dry-run
+```
+
+- Linux：Debian/Ubuntu 用 `dpkg -i`（失败自动 `apt-get -f install`），Fedora/RHEL 用 `rpm -Uvh`，
+  Arch/Manjaro 用 `pacman -U`
+- macOS：默认下载 `pkg` 用 `installer` 装；`--from xxx.dmg` 时挂载后复制到 `/Applications`
+- 只装程序，模型仍在应用内下载；卸载包不会删模型与会话
 
 ---
 
@@ -466,52 +546,25 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 与 L
 ## 已知限制
 
 - Android 仅 `arm64-v8a`，x86 模拟器无法运行
-- Vulkan 版依赖设备/驱动支持 Vulkan 1.1+；老设备会自动回退 CPU
-- Vulkan 版首次加载模型要编译 shader，冷启动比 CPU 版慢
+- Vulkan 版依赖设备/驱动支持 Vulkan 1.1+；老设备会自动回退 CPU，首次加载要编译 shader，冷启动偏慢
 - Linux arm64 包只有 CPU 版；Linux x64 包默认用 Vulkan 版，无可用设备时自动回退
-- Linux 包在 Ubuntu 24.04 上构建，要求目标系统 glibc ≥ 2.39（Debian 13+ / Ubuntu 24.04+ / Fedora 40+）
-- Linux 包未在发行版矩阵上逐一实机验证，遇到启动问题看 `~/.local/share/locallm/logs/`
-- Windows 端多实例待补齐（当前单实例 + 端口/别名/GPU）
-- 统一入口网关目前只在 Android 端（Windows 端单实例，直连端口即可）
+- Linux / macOS 包在 Ubuntu 24.04 上构建，要求 glibc ≥ 2.39（Debian 13+ / Ubuntu 24.04+ / Fedora 40+）
+- Linux / macOS 包未在发行版矩阵上逐一实机验证，遇到启动问题看数据目录下的 `logs/`
+- Windows / Linux / macOS 桌面端仍是单实例；多实例与统一入口网关在 Android 端
 - Android 端多实例受内存限制：同时加载多个 3B 模型会 OOM，建议 1 个大模型或 2 个小模型
 - 训练只支持全参微调，不支持 LoRA
 - 切换模型不会自动迁移正在进行的对话上下文
 - MSI 由 wixl 生成，`Platform` 属性被忽略（实际仍装到 `Program Files`）
-- Windows 打包件未在真机安装验证，如遇启动失败请看 `logs\`
+- 签名文件统一放在 `signing/`：Android keystore 与 Windows / Linux 自签证书可直接复用；
+  macOS 与鸿蒙需要 Apple / 华为开发者账号，仓库内只放占位配置
+- macOS 包未做 Apple 公证（Notarization），首次打开需右键「打开」或在「隐私与安全性」里放行
+- 鸿蒙应用需要 DevEco Studio 构建与签名，仓库提供完整工程与配置，未在真机验证
 
 ---
 
 ## 更新日志
 
-### 0.8.2
-
-- 服务页底部按钮随状态切换：有实例在跑时是「全部停止」，停完自动变「全部启动」，再点按原端口/GPU 逐个拉起
-- 没有实例、没有日志可复制时相关按钮正确置灰（「全部停止/启动」「切换实例」「复制日志」「复制/清空」）
-- 新增 Linux 发行包：`deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份；x64 包内置 CPU + Vulkan 两版
-  `llama-server`，arm64 为 CPU 版，均自带 JRE 17
-- Linux 安装布局按 FHS：程序在 `/usr/lib/locallm`，模型与日志写到 `~/.local/share/locallm`，
-  安装目录只读也能正常使用（`-Dlocallm.home` / `-Dlocallm.bin` 可覆盖）
-- `scripts/package-linux.sh` 一条命令产出三种 Linux 包
-
-### 0.8.1
-
-- 两端 `llama-server` 换成 Vulkan 版，GPU 开关真正生效（自动探测 + 启动失败回退 CPU）；
-  Windows 包同时带上 `vulkan-1.dll` 与 mingw 运行库
-- whisper 模型下载后不再改写当前模型，`mmproj-*` 不再混进模型列表（两端一致）
-- 对话走统一入口：模型下拉直接显示 `/v1/models` 的聚合结果，选中即用于路由
-- `/v1/models`、`/health` 免 API Key（网关与实例都适用）；实例只监听回环，鉴权集中在网关
-- 语音转写分离 stdout/stderr 并过滤 whisper/ggml/miniaudio 日志，不再混入正文
-- 图片：上限 4 → 9 张；发给纯文本模型时自动改用视觉实例，避免 400 报错
-- 训练页新增基座下拉，可直接选任意本地 gguf
-- 服务页：每个实例独立日志可切换查看/复制，新增运行与报错日志（落盘 `logs/app.log`）
-- Markdown 增强：任务列表、删除线、分隔线、真实列布局表格、多行引用、更细的标题层级
-- Windows 端同步：模型列表过滤 `mmproj-*`、训练基座下拉、whisper 日志过滤、运行/报错日志
-
-### 0.8.0
-
-- 新增统一入口网关：`/v1/models` 聚合多实例，按模型名路由
-- 线程按实例数分摊、前台服务通知与唤醒锁增强
-- 新增 GitHub Releases 自动更新（Android 覆盖安装 / Windows 下载安装包）
+见 [docs/更新日志.md](docs/更新日志.md)（0.8.3 及更早版本）。
 
 ---
 

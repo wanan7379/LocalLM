@@ -31,10 +31,14 @@ object ModelStore {
     fun cacheDir(): File = File(App.ctx.cacheDir, "work").apply { mkdirs() }
 
     fun list(): List<ModelInfo> =
-        dir().listFiles { f -> f.isFile && f.name.endsWith(".gguf") }
+        dir().listFiles { f -> f.isFile && isChatModel(f) }
             ?.sortedByDescending { it.lastModified() }
             ?.map { ModelInfo(it) }
             ?: emptyList()
+
+    /** 视觉投影文件（mmproj-*.gguf）只是附属文件，不能当对话模型 */
+    fun isChatModel(file: File): Boolean =
+        file.name.endsWith(".gguf", ignoreCase = true) && !file.name.startsWith("mmproj-")
 
     /** whisper 转写模型（.bin） */
     fun listWhisper(): List<ModelInfo> =
@@ -45,10 +49,11 @@ object ModelStore {
 
     fun activePath(): String? = App.ctx.getSharedPreferences(PREF, 0).getString(KEY_ACTIVE, null)
 
+    /** 当前对话模型：只认 gguf，whisper 的 .bin 与 mmproj 混进来会让列表/对话错乱 */
     fun active(): File? {
         val p = activePath() ?: return null
         val f = File(p)
-        return if (f.exists()) f else null
+        return if (f.exists() && isChatModel(f)) f else null
     }
 
     fun setActive(file: File) {

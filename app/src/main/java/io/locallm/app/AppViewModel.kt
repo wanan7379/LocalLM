@@ -149,13 +149,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 _download.value = "下载中…"
-                val progress: (Long, Long) -> Unit = { got, total ->
-                    _download.value = if (total > 0) {
-                        "下载中 ${got * 100 / total}%  (${got / 1024 / 1024}/${total / 1024 / 1024} MB)"
-                    } else {
-                        "下载中 ${got / 1024 / 1024} MB"
-                    }
-                }
+                val progress: (Long, Long) -> Unit = { got, total -> _download.value = progressLabel(got, total) }
                 val f = withContext(Dispatchers.IO) { ModelStore.download(url, progress) }
                 if (mmprojUrl != null) {
                     _download.value = "下载视觉投影文件…"
@@ -173,7 +167,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** whisper 的 .bin 不是对话模型，下载后只刷新列表，不能设为当前模型 */
+    fun downloadWhisper(url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            try {
+                _download.value = "下载中…"
+                val progress: (Long, Long) -> Unit = { got, total -> _download.value = progressLabel(got, total) }
+                val f = withContext(Dispatchers.IO) { ModelStore.download(url, progress) }
+                toast("whisper 模型已就绪：${f.name}")
+                refreshModels()
+            } catch (e: Exception) {
+                toast("下载失败：${e.message}")
+            } finally {
+                _download.value = null
+            }
+        }
+    }
+
+    private fun progressLabel(got: Long, total: Long): String = if (total > 0) {
+        "下载中 ${got * 100 / total}%  (${got / 1024 / 1024}/${total / 1024 / 1024} MB)"
+    } else {
+        "下载中 ${got / 1024 / 1024} MB"
+    }
+
     fun useModel(file: File) {
+        if (!ModelStore.isChatModel(file)) {
+            toast("${file.name} 不是对话模型")
+            return
+        }
         ModelStore.setActive(file)
         _active.value = file
         toast("已选择 ${file.name}")

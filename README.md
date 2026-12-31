@@ -212,6 +212,9 @@ curl http://192.168.1.23:8080/v1/chat/completions \
 
 也可以粘贴任意 gguf 地址，或从系统文件选择器导入。
 
+「已下载」列表只显示可作为对话模型的 gguf：视觉模型的 `mmproj-*.gguf` 投影文件会自动下载，
+但不会出现在列表里（它们只是附属文件，选中会启动失败）；whisper 的 `.bin` 也只在语音转写区显示。
+
 ### 选型建议
 
 - 8 GB 内存手机：Qwen2.5-0.5B / Qwen3-0.6B 的 Q4
@@ -224,7 +227,8 @@ curl http://192.168.1.23:8080/v1/chat/completions \
 「模型」页下载 `ggml-tiny.bin`(75 MB) / `ggml-base.bin`(142 MB) / `ggml-small.bin`(466 MB)，
 来源 `https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/`。
 
-下载后语音转写走本地 `whisper-cli`，不需要加载 3B 音频大模型。
+whisper 模型下载完成后只会刷新语音转写区，**不会**被设为当前对话模型，也不会进入对话模型列表；
+当前选中的 gguf 保持不变。下载后语音转写走本地 `whisper-cli`，不需要加载 3B 音频大模型。
 
 ---
 

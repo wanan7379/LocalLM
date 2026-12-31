@@ -297,7 +297,7 @@ fun ModelsScreen(vm: AppViewModel) {
                                 Pill("已下载")
                             } else {
                                 OutlinedButton(
-                                    onClick = { vm.downloadModel(whisperUrl(file)) },
+                                    onClick = { vm.downloadWhisper(whisperUrl(file)) },
                                     enabled = download == null,
                                     shape = RoundedCornerShape(50),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),

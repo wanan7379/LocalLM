@@ -95,8 +95,9 @@ curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/inst
 
 国内网络：GitHub 不通时安装脚本与各端自动更新会自动改用
 [Gitee 镜像](https://gitee.com/wananonline/LocalLM/releases)，也可以显式指定
-`LOCALLM_MIRROR=gitee`。镜像单文件上限 100 MB，因此自动更新覆盖 APK 与 Linux arm64 安装包；
-桌面 / macOS 的大安装包仍从 GitHub 下载（Gitee 页可查版本与更新说明）。
+`LOCALLM_MIRROR=gitee`。镜像与 GitHub Releases 用 `scripts/sync-gitee-releases.sh` 同步：
+全部版本的说明都会镜像，附件受 Gitee 限制（单文件 100 MB、仓库总量 1 GB），
+所以只同步最新版的小附件（APK、Linux arm64 deb、容器材料、校验和）；桌面 / macOS 大安装包仍从 GitHub 下载。
 详见 [安装与快速开始](docs/安装.md)。
 
 服务端也可以直接跑在容器里：

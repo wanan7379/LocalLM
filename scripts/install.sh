@@ -9,7 +9,7 @@
 set -euo pipefail
 
 REPO="wanan7379/LocalLM"
-GITEE_REPO="wanan7379/LocalLM"
+GITEE_REPO="wananonline/LocalLM"
 VERSION="${LOCALLM_VERSION:-latest}"
 FROM=""
 DRY=0

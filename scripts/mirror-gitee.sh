@@ -10,7 +10,7 @@
 # 各端自动更新在 GitHub 不可用时会回落到 gitee.com/<owner>/<repo>（见 UpdateManager / Engine）。
 set -euo pipefail
 
-OWNER="${GITEE_OWNER:-wanan7379}"
+OWNER="${GITEE_OWNER:-wananonline}"
 REPO_NAME="${GITEE_REPO_NAME:-LocalLM}"
 REMOTE="${GITEE_REMOTE:-https://gitee.com/$OWNER/$REPO_NAME.git}"
 API="https://gitee.com/api/v5/repos/$OWNER/$REPO_NAME"

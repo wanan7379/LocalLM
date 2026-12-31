@@ -1053,25 +1053,32 @@ private fun UpdateCard() {
             ) { Text("检查更新") }
             val u = info
             if (u != null) {
-                Button(
-                    onClick = {
-                        busy = true
-                        text = "开始下载…"
-                        scope.launch {
-                            val r = withContext(Dispatchers.IO) {
-                                runCatching { Engine.downloadUpdate(u) { msg -> ui { text = msg } } }
+                if (u.asset != null) {
+                    Button(
+                        onClick = {
+                            busy = true
+                            text = "开始下载…"
+                            scope.launch {
+                                val r = withContext(Dispatchers.IO) {
+                                    runCatching { Engine.downloadUpdate(u) { msg -> ui { text = msg } } }
+                                }
+                                busy = false
+                                r.onSuccess { f ->
+                                    text = "已下载 ${f.name}，正在打开安装包…"
+                                    runCatching { Engine.openFile(f) }
+                                        .onFailure { text = "打开失败：${it.message}" }
+                                }.onFailure { text = "下载失败：${it.message}" }
                             }
-                            busy = false
-                            r.onSuccess { f ->
-                                text = "已下载 ${f.name}，正在打开安装包…"
-                                runCatching { Engine.openFile(f) }
-                                    .onFailure { text = "打开失败：${it.message}" }
-                            }.onFailure { text = "下载失败：${it.message}" }
-                        }
-                    },
-                    enabled = !busy,
-                    shape = RoundedCornerShape(10.dp),
-                ) { Text("下载并安装") }
+                        },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("下载并安装") }
+                } else {
+                    OutlinedButton(
+                        onClick = { Engine.openUrl(u.page) },
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("去下载安装包") }
+                }
             }
             TextButton(onClick = { Engine.openUrl(u?.page ?: Engine.RELEASES) }) { Text("发布页") }
         }

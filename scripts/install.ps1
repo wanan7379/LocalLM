@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = "Stop"
 $Repo = "wanan7379/LocalLM"
 # 国内镜像：GitHub 不通时自动改用 Gitee（也可 $env:LOCALLM_MIRROR="gitee" 强制）
-$GiteeRepo = "wanan7379/LocalLM"
+$GiteeRepo = "wananonline/LocalLM"
 
 function Say($msg) { Write-Host "[LocalLM] $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "[LocalLM] $msg" -ForegroundColor Yellow }

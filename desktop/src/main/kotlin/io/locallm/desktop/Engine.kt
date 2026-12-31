@@ -443,11 +443,11 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases，Gitee 镜像备用） ----------------
 
-    const val VERSION = "0.9.5"
+    const val VERSION = "0.9.6"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
     /** 国内镜像：GitHub 不通时改走 Gitee，tag 与资产名保持一致 */
-    private const val GITEE_REPO = "wanan7379/LocalLM"
+    private const val GITEE_REPO = "wananonline/LocalLM"
     const val GITEE_RELEASES = "https://gitee.com/$GITEE_REPO/releases/latest"
 
     data class UpdateInfo(
@@ -487,20 +487,18 @@ object Engine {
             }
             var picked = urls.entries.firstOrNull { it.key.endsWith(".msi", true) }
                 ?: urls.entries.firstOrNull { it.key.endsWith(".zip", true) }
-            // Gitee 可能把附件放在别处：按固定命名直接拼下载地址
-            if (picked == null && mirror && version.isNotBlank()) {
-                val name = if (isWin) "LocalLM-$version-win64.zip"
-                else "LocalLM-$version-macos-${if (System.getProperty("os.arch").contains("aarch64")) "arm64" else "x64"}.dmg"
-                picked = java.util.AbstractMap.SimpleEntry(
-                    name,
-                    "https://gitee.com/$GITEE_REPO/releases/download/$tag/$name",
-                )
+                ?: urls.entries.firstOrNull { it.key.endsWith(".dmg", true) }
+            // Gitee 单附件上限 100 MB，桌面安装包一般超限：没有直链就引导去 GitHub 发布页
+            val page = if (mirror && picked == null) {
+                RELEASES
+            } else {
+                obj.optString("html_url", if (mirror) GITEE_RELEASES else RELEASES)
             }
             UpdateInfo(
                 tag = tag,
                 version = version,
                 notes = obj.optString("body", "").take(500),
-                page = obj.optString("html_url", if (mirror) GITEE_RELEASES else RELEASES),
+                page = page,
                 asset = picked?.value,
                 assetName = picked?.key,
                 mirror = mirror,

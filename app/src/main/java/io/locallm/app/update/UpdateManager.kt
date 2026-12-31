@@ -30,7 +30,7 @@ object UpdateManager {
     private const val API = "https://api.github.com/repos/$REPO/releases/latest"
     private const val PAGE = "https://github.com/$REPO/releases/latest"
     /** 国内镜像：GitHub 不通时改走 Gitee（tag / 资产名保持一致） */
-    private const val GITEE_REPO = "wanan7379/LocalLM"
+    private const val GITEE_REPO = "wananonline/LocalLM"
     private const val GITEE_API = "https://gitee.com/api/v5/repos/$GITEE_REPO/releases/latest"
     private const val GITEE_PAGE = "https://gitee.com/$GITEE_REPO/releases/latest"
 

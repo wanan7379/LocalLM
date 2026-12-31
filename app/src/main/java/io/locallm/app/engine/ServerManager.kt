@@ -47,13 +47,6 @@ object ServerManager {
 
     fun lanEnabled(): Boolean = App.ctx.getSharedPreferences(PREF, 0).getBoolean("lan", false)
 
-    /** 联网搜索开关：开启后对话请求带 web_search=true，由网关执行搜索并注入上下文 */
-    fun webSearch(): Boolean = App.ctx.getSharedPreferences(PREF, 0).getBoolean("web_search", false)
-
-    fun setWebSearch(value: Boolean) {
-        App.ctx.getSharedPreferences(PREF, 0).edit().putBoolean("web_search", value).apply()
-    }
-
     fun setLan(enabled: Boolean) {
         App.ctx.getSharedPreferences(PREF, 0).edit().putBoolean("lan", enabled).apply()
     }
@@ -152,6 +145,8 @@ object ServerManager {
         val picked = App.ctx.getSharedPreferences(PREF, 0).getString("chat_model", null)
         val running = _instances.value.filter { it.running }
         picked?.let { p ->
+            // 「聚合接口（local）」是显式选择：交给网关自动路由，不要改写成第一个实例的别名
+            if (p.trim().equals("local", true)) return "local"
             running.firstOrNull { norm(it.alias) == norm(p) }?.let { return it.alias }
             running.firstOrNull { norm(it.model.name) == norm(p) }?.let { return it.alias }
         }

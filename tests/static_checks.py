@@ -122,6 +122,34 @@ def main():
         check(f"文档写的 {label} 接口在桌面网关里有实现",
               path in docs_api and (path in gw or path.endswith("/embeddings")), path)
 
+    section("对话参数与模型选择")
+    d_params = "desktop/src/main/kotlin/io/locallm/desktop/ChatParams.kt"
+    a_params = "app/src/main/java/io/locallm/app/engine/ChatParams.kt"
+    for label, rel in (("桌面", d_params), ("Android", a_params)):
+        check(f"{label} 有对话参数存储", exists(rel), rel)
+        text = read(rel) if exists(rel) else ""
+        for key in ("temperature", "max_tokens", "top_p", "top_k", "min_p",
+                    "repeat_penalty", "seed", "thinking", "web_search"):
+            check(f"{label} 参数含 {key}", key in text, rel)
+    d_engine = read("desktop/src/main/kotlin/io/locallm/desktop/Engine.kt")
+    a_client = read("app/src/main/java/io/locallm/app/engine/ChatClient.kt")
+    check("桌面 chat 请求带思考开关", "put(\"enable_thinking\", thinking)" in d_engine, "Engine.kt")
+    check("Android chat 请求带思考开关", "put(\"enable_thinking\", thinking)" in a_client, "ChatClient.kt")
+    check("桌面 chat 请求带 web_search", 'if (webSearch) put("web_search", true)' in d_engine, "Engine.kt")
+    check("Android chat 请求带 web_search", 'if (webSearch) put("web_search", true)' in a_client, "ChatClient.kt")
+    d_main = read("desktop/src/main/kotlin/io/locallm/desktop/Main.kt")
+    a_chat = read("app/src/main/java/io/locallm/app/ui/ChatScreen.kt")
+    a_vm = read("app/src/main/java/io/locallm/app/AppViewModel.kt")
+    check("桌面对话只列聚合接口 + 运行中基座",
+          'listOf("local") + MultiServer.running()' in d_main, "Main.kt")
+    check("桌面有对话参数页", "ChatSettingsPane" in d_main and "对话参数" in d_main, "Main.kt")
+    check("Android 对话有聚合接口选项", "聚合接口（自动路由）" in a_chat, "ChatScreen.kt")
+    check("Android 对话不再列本地模型文件",
+          "本地模型（点击切换基座）" not in a_chat, "ChatScreen.kt")
+    check("Android 有对话参数页", "ChatSettings(" in a_chat and "对话参数" in a_chat, "ChatScreen.kt")
+    check("Android 发送时读取对话参数", "ChatParams.thinking()" in a_vm and "ChatParams.temperature()" in a_vm,
+          "AppViewModel.kt")
+
     section("Android 打包资源")
     manifest = read("app/src/main/AndroidManifest.xml")
     for perm in ("INTERNET", "RECORD_AUDIO", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",

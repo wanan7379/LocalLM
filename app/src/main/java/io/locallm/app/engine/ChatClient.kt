@@ -50,6 +50,7 @@ object ChatClient {
         frequencyPenalty: Double = 0.0,
         seed: Int = -1,
         stop: List<String> = emptyList(),
+        thinking: Boolean = true,
         webSearch: Boolean = false,
         onReasoning: (String) -> Unit,
         onText: (String) -> Unit,
@@ -104,8 +105,9 @@ object ChatClient {
             }
             // 思考链路：llama.cpp 用 chat_template_kwargs 打开模板里的 enable_thinking，
             // reasoning_format 让  thinking 内容走 reasoning_content 字段；不支持的模型会忽略
-            .put("chat_template_kwargs", JSONObject().put("enable_thinking", true))
-            .put("reasoning_format", "deepseek")
+            .put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
+            .put("reasoning_format", if (thinking) "deepseek" else "none")
+            // 思考时联网补充：网关收到 web_search=true 会先搜索再把结果注入 system 上下文
             .apply { if (webSearch) put("web_search", true) }
             .toString()
 

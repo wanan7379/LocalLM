@@ -126,8 +126,11 @@ fun main() = application {
     var gatewayOn by remember { mutableStateOf(DesktopGateway.enabled) }
     var gatewayPortText by remember { mutableStateOf(DesktopGateway.port.toString()) }
     var chatModel by remember { mutableStateOf("") }
-    var webSearch by remember { mutableStateOf(WebSearch.enabled) }
     var windowVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        ChatParams.load()
+        WebSearch.enabled = ChatParams.webSearch
+    }
     LaunchedEffect(Unit) {
         val ok = withContext(Dispatchers.IO) { Engine.gpuAvailable() }
         gpuOk = ok
@@ -211,7 +214,10 @@ fun main() = application {
             addMsg(Msg(nextId(), "assistant", "还没有运行中的实例，请先到「服务」页添加并启动模型"))
             return
         }
-        val useModel = chatModel.takeIf { name -> running.any { it.alias == name } } ?: running.first().alias
+        // 只认「聚合接口（local）」和运行中的基座模型别名；空/失效一律回落到聚合入口
+        val useModel = chatModel.takeIf { name ->
+            name.isNotBlank() && name != "local" && running.any { it.alias == name }
+        } ?: "local"
         addMsg(Msg(nextId(), "user", text))
         addMsg(Msg(nextId(), "assistant", streaming = true))
         input = ""
@@ -223,7 +229,8 @@ fun main() = application {
             val tb = StringBuilder()
             val rb = StringBuilder()
             var turns = listOf(Turn("system", SYSTEM_PROMPT)) + history + Turn("user", text)
-            if (webSearch) {
+            // 网关在跑就交给网关搜（web_search 参数），直连实例时才在本地注入
+            if (ChatParams.webSearch && !DesktopGateway.running) {
                 val ctx = WebSearch.context(text)
                 if (ctx.isNotBlank()) turns = listOf(Turn("system", ctx)) + turns
             }
@@ -234,6 +241,15 @@ fun main() = application {
                 turns,
                 model = useModel,
                 url = endpoint,
+                temperature = ChatParams.temperature,
+                maxTokens = ChatParams.maxTokens,
+                topP = ChatParams.topP,
+                topK = ChatParams.topK,
+                minP = ChatParams.minP,
+                repeatPenalty = ChatParams.repeatPenalty,
+                seed = ChatParams.seed,
+                thinking = ChatParams.thinking,
+                webSearch = ChatParams.webSearch,
                 onReasoning = { r ->
                     rb.append(r)
                     ui { updateLast(tb.toString(), rb.toString()) }
@@ -288,7 +304,7 @@ fun main() = application {
                             color = Dim,
                             modifier = Modifier.padding(start = 20.dp, bottom = 18.dp),
                         )
-                        listOf("对话", "训练", "服务", "模型").forEachIndexed { i, label ->
+                        listOf("对话", "训练", "服务", "模型", "设置").forEachIndexed { i, label ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -327,16 +343,18 @@ fun main() = application {
                                 expanded = expanded,
                                 input = input,
                                 busy = busy,
-                                modelName = chatModel.ifBlank { "自动（第一个实例）" },
-                                models = MultiServer.running().map { it.alias },
+                                picked = chatModel,
+                                models = listOf("local") + MultiServer.running().map { it.alias },
                                 onSelectModel = { chatModel = it },
-                                search = webSearch,
+                                search = ChatParams.webSearch,
                                 onSearch = {
-                                    webSearch = it
+                                    ChatParams.webSearch = it
+                                    ChatParams.save()
                                     WebSearch.enabled = it
                                 },
                                 onInput = { input = it },
                                 onSend = { send(it) },
+                                onOpenSettings = { tab = 4 },
                                 onStop = { /* 单次请求阻塞，暂无中断 */ },
                             )
 
@@ -463,7 +481,7 @@ fun main() = application {
                                 appLog = serverLog,
                             )
 
-                            else -> ModelsPane(
+                            3 -> ModelsPane(
                                 models = models,
                                 active = active,
                                 whisper = whisps,
@@ -496,6 +514,8 @@ fun main() = application {
                                     }
                                 },
                             )
+
+                            else -> ChatSettingsPane()
                         }
                     }
                 }
@@ -555,20 +575,38 @@ private fun ColumnScope.ChatPane(
     expanded: MutableMap<Long, Boolean>,
     input: String,
     busy: Boolean,
-    modelName: String,
+    picked: String,
     models: List<String>,
     onSelectModel: (String) -> Unit,
     search: Boolean,
     onSearch: (Boolean) -> Unit,
     onInput: (String) -> Unit,
     onSend: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     onStop: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(msgs.size, msgs.lastOrNull()?.content) {
         if (msgs.isNotEmpty()) listState.scrollToItem(msgs.lastIndex)
     }
-    PaneHeader("对话", "模型 · $modelName", trailing = { Pill(if (busy) "生成中" else "就绪") })
+    val current = picked.ifBlank { "local" }
+    val label = if (current == "local") "聚合接口（自动路由）" else current
+    PaneHeader(
+        "对话",
+        "模型 · $label · ${ChatParams.summary()}",
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Pill(if (busy) "生成中" else "就绪")
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(30.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) { Text("参数", fontSize = 11.sp) }
+            }
+        },
+    )
     LazyColumn(
         Modifier.weight(1f).fillMaxWidth(),
         state = listState,
@@ -577,33 +615,34 @@ private fun ColumnScope.ChatPane(
     ) {
         items(msgs) { m -> Bubble(m, expanded[m.id] == true) { expanded[m.id] = !(expanded[m.id] ?: false) } }
     }
-    if (models.isNotEmpty()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("模型", style = MaterialTheme.typography.labelSmall, color = Dim)
-            models.forEach { name ->
-                val picked = name == modelName
-                Surface(
-                    color = if (picked) MintSoft else Card,
-                    shape = RoundedCornerShape(8.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, if (picked) Mint else Line),
-                    modifier = Modifier.clickable { onSelectModel(name) },
-                ) {
-                    Text(
-                        name,
-                        fontSize = 11.sp,
-                        color = if (picked) Mint else Dim,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("模型", style = MaterialTheme.typography.labelSmall, color = Dim)
+        // 只有「聚合接口」和运行中的基座对话模型可选；mmproj / whisper 从不进这个列表
+        models.forEach { name ->
+            val pickedThis = name == current
+            Surface(
+                color = if (pickedThis) MintSoft else Card,
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (pickedThis) Mint else Line),
+                modifier = Modifier.clickable { onSelectModel(name) },
+            ) {
+                Text(
+                    if (name == "local") "聚合接口" else name,
+                    fontSize = 11.sp,
+                    color = if (pickedThis) Mint else Dim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
             }
-            Spacer(Modifier.weight(1f))
-            Text("联网搜索", style = MaterialTheme.typography.labelSmall, color = if (search) Mint else Dim)
-            Switch(checked = search, onCheckedChange = onSearch, modifier = Modifier.height(28.dp))
         }
+        Spacer(Modifier.weight(1f))
+        Text("思考时联网", style = MaterialTheme.typography.labelSmall, color = if (search) Mint else Dim)
+        Switch(checked = search, onCheckedChange = onSearch, modifier = Modifier.height(28.dp))
     }
     Row(
         Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 18.dp),
@@ -624,6 +663,156 @@ private fun ColumnScope.ChatPane(
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.height(52.dp),
         ) { Text(if (busy) "生成中" else "发送") }
+    }
+}
+
+@Composable
+private fun ParamField(
+    label: String,
+    hint: String,
+    value: String,
+    resetToken: Int,
+    onValue: (String) -> Unit,
+) {
+    var text by remember(resetToken) { mutableStateOf(value) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = {
+            text = it
+            onValue(it)
+        },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        label = { Text("$label · $hint", style = MaterialTheme.typography.bodySmall) },
+        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+        shape = RoundedCornerShape(12.dp),
+        maxLines = 1,
+    )
+}
+
+/** 对话参数设置页：改了就落盘，下一次对话请求立即生效 */
+@Composable
+private fun ColumnScope.ChatSettingsPane() {
+    var resetToken by remember { mutableStateOf(0) }
+    PaneHeader("对话参数", "调节聚合接口模型的采样、思考与联网补充", trailing = { Pill("自动保存") })
+    Column(
+        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+    ) {
+        CardBox("采样") {
+            ParamField("temperature", "0~2，越大越发散", ChatParams.temperature.toString(), resetToken) { v ->
+                v.toDoubleOrNull()?.takeIf { it in 0.0..2.0 }?.let {
+                    ChatParams.temperature = it; ChatParams.save()
+                }
+            }
+            ParamField("max_tokens", "单次最多生成多少 token", ChatParams.maxTokens.toString(), resetToken) { v ->
+                v.toIntOrNull()?.takeIf { it in 64..32768 }?.let {
+                    ChatParams.maxTokens = it; ChatParams.save()
+                }
+            }
+            ParamField("top_p", "0~1，核采样累积概率", ChatParams.topP.toString(), resetToken) { v ->
+                v.toDoubleOrNull()?.takeIf { it in 0.0..1.0 }?.let {
+                    ChatParams.topP = it; ChatParams.save()
+                }
+            }
+            ParamField("top_k", "0 表示关闭", ChatParams.topK.toString(), resetToken) { v ->
+                v.toIntOrNull()?.takeIf { it in 0..200 }?.let {
+                    ChatParams.topK = it; ChatParams.save()
+                }
+            }
+            ParamField("min_p", "0~1，低于该概率的候选直接丢弃", ChatParams.minP.toString(), resetToken) { v ->
+                v.toDoubleOrNull()?.takeIf { it in 0.0..1.0 }?.let {
+                    ChatParams.minP = it; ChatParams.save()
+                }
+            }
+            ParamField("repeat_penalty", "0.5~2，越大越不重复", ChatParams.repeatPenalty.toString(), resetToken) { v ->
+                v.toDoubleOrNull()?.takeIf { it in 0.5..2.0 }?.let {
+                    ChatParams.repeatPenalty = it; ChatParams.save()
+                }
+            }
+            ParamField("seed", "-1 表示每次随机", ChatParams.seed.toString(), resetToken) { v ->
+                v.toIntOrNull()?.let { ChatParams.seed = it; ChatParams.save() }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        CardBox("思考与联网") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("思考链路", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "打开后模型先输出思考过程（可折叠展开），再给答案；关闭则直接作答。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dim,
+                    )
+                }
+                Switch(
+                    checked = ChatParams.thinking,
+                    onCheckedChange = {
+                        ChatParams.thinking = it
+                        ChatParams.save()
+                    },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("思考时搜索网络资料补充", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "请求带 web_search=true，网关先搜一次再把结果注入上下文，模型带着资料思考。" +
+                            "搜索由本机完成，不经过第三方模型；没网时自动跳过。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dim,
+                    )
+                }
+                Switch(
+                    checked = ChatParams.webSearch,
+                    onCheckedChange = {
+                        ChatParams.webSearch = it
+                        ChatParams.save()
+                        WebSearch.enabled = it
+                    },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("思考预算（上下文长度）", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "实例启动时的 --ctx-size：${MultiServer.ctx}，改它要重启实例",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dim,
+                    )
+                }
+                Text("${MultiServer.ctx}", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Mint)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        CardBox("说明") {
+            Text(
+                "参数会写进 chat-params.json，重启后仍然生效；外部客户端走聚合接口时也能自己带这些字段，" +
+                    "网关只补缺失的思考开关，不会覆盖调用方显式传入的值。",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dim,
+            )
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        ChatParams.reset()
+                        WebSearch.enabled = ChatParams.webSearch
+                        resetToken++
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("恢复默认") }
+                OutlinedButton(
+                    onClick = {
+                        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(
+                            java.awt.datatransfer.StringSelection(ChatParams.summary()),
+                            null,
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("复制参数摘要") }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
     }
 }
 

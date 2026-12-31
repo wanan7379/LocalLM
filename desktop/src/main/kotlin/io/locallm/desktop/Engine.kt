@@ -247,6 +247,8 @@ object Engine {
         frequencyPenalty: Double = 0.0,
         seed: Int = -1,
         stop: List<String> = emptyList(),
+        thinking: Boolean = true,
+        webSearch: Boolean = false,
         onReasoning: (String) -> Unit,
         onText: (String) -> Unit,
         onError: (String) -> Unit,
@@ -270,8 +272,10 @@ object Engine {
                 if (stop.isNotEmpty()) put("stop", JSONArray(stop))
             }
             // 与 Android 端一致：显式打开模板思考开关，思考内容走 reasoning_content
-            .put("chat_template_kwargs", JSONObject().put("enable_thinking", true))
-            .put("reasoning_format", "deepseek")
+            .put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
+            .put("reasoning_format", if (thinking) "deepseek" else "none")
+            // 思考时联网补充：网关收到 web_search=true 会先搜索并把结果注入 system 上下文
+            .apply { if (webSearch) put("web_search", true) }
             .toString()
         val builder = Request.Builder()
             .url("$url/chat/completions")

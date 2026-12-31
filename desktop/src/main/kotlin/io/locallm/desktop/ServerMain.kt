@@ -8,7 +8,8 @@ import java.io.File
  * 环境变量：
  * - LOCALLM_PORT      网关端口，默认 8080
  * - LOCALLM_MODELS    模型列表，支持 "别名=文件.gguf" 或文件名，逗号/换行分隔；留空表示 models 目录下全部
- * - LOCALLM_GPU       1 = 优先 Vulkan，失败自动回退 CPU
+ * - LOCALLM_GPU       1 = 优先 CUDA / Vulkan，失败自动回退 CPU
+ * - LOCALLM_CTX       上下文长度，默认 4096
  * - LOCALLM_API_KEY   非空则校验 Authorization（/v1/models 与 /health 除外）
  * - LOCALLM_HOME      数据目录（模型 / 日志），由 -Dlocallm.home 决定，默认 ~/.local/share/locallm
  *
@@ -26,9 +27,10 @@ object ServerMain {
 
         MultiServer.lan = true
         MultiServer.apiKey = key
+        MultiServer.ctx = System.getenv("LOCALLM_CTX")?.toIntOrNull()?.coerceIn(512, 262144) ?: 4096
 
         val models = resolveModels(specs)
-        println("[LocalLM] data=${Engine.root} models=${Engine.modelsDir} gateway=$port gpu=$gpu auth=${key.isNotBlank()}")
+        println("[LocalLM] data=${Engine.root} models=${Engine.modelsDir} gateway=$port gpu=$gpu ctx=${MultiServer.ctx} auth=${key.isNotBlank()}")
         if (models.isEmpty()) {
             println("[LocalLM] 没有找到模型：把 *.gguf 放进 ${Engine.modelsDir}，或用 LOCALLM_MODELS 指定")
         }
@@ -36,6 +38,7 @@ object ServerMain {
             MultiServer.add(file, gpu, null, port, alias)
             println("[LocalLM] 启动 ${file.name}${if (alias != null) " (as $alias)" else ""}")
         }
+        if (gpu) println("[LocalLM] GPU 后端：${Engine.gpuBackend()}")
 
         DesktopGateway.enabled = true
         DesktopGateway.port = port

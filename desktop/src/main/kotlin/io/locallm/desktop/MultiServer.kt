@@ -21,6 +21,7 @@ object MultiServer {
         val port: Int,
     ) {
         var gpu by mutableStateOf(false)
+        var vision: Boolean = false
         var phase by mutableStateOf("启动中")
         var proc: Process? = null
         var stopping = false
@@ -31,6 +32,8 @@ object MultiServer {
 
     var lan by mutableStateOf(false)
     var apiKey by mutableStateOf("")
+    /** 上下文长度：桌面默认 4096，容器可用 LOCALLM_CTX 调整 */
+    var ctx: Int = 4096
 
     private var seq = 0L
 
@@ -94,6 +97,7 @@ object MultiServer {
             return
         }
         val mmproj = mmprojFor(inst.model)
+        inst.vision = mmproj != null
         val args = buildList {
             add(exe.absolutePath)
             add("--model"); add(inst.model.absolutePath)
@@ -102,7 +106,7 @@ object MultiServer {
             add("--host"); add(if (lan) "0.0.0.0" else "127.0.0.1")
             add("--port"); add(inst.port.toString())
             if (apiKey.isNotBlank() && lan) { add("--api-key"); add(apiKey) }
-            add("--ctx-size"); add("4096")
+            add("--ctx-size"); add(ctx.toString())
             add("--threads"); add(threads().toString())
             add("-ngl"); add(if (inst.gpu) "99" else "0")
             add("--jinja")
@@ -155,11 +159,21 @@ object MultiServer {
 
     fun healthy(port: Int): Boolean = Engine.httpOk("http://127.0.0.1:$port/health")
 
-    /** 视觉模型：models 目录下任意 mmproj-*.gguf 作为投影文件 */
-    private fun mmprojFor(model: File): File? =
-        Engine.modelsDir.listFiles { f ->
+    /**
+     * 视觉投影文件：按模型名配对（`mmproj-SmolVLM2-2.2B-Instruct-*.gguf` 配 `SmolVLM2-2.2B-Instruct-*.gguf`），
+     * 名字对不上时只有唯一一个 mmproj 才回退使用，避免多模型时错配。
+     */
+    private fun mmprojFor(model: File): File? {
+        val all = Engine.modelsDir.listFiles { f ->
             f.isFile && f.name.startsWith("mmproj-") && f.name.endsWith(".gguf", true)
-        }?.firstOrNull()
+        }?.sortedBy { it.name } ?: return null
+        if (all.isEmpty()) return null
+        val stem = model.name.removeSuffix(".gguf").removeSuffix(".GGUF").lowercase()
+        return all.firstOrNull { f ->
+            val tag = f.name.removePrefix("mmproj-").removeSuffix(".gguf").lowercase()
+            stem.startsWith(tag) || tag.startsWith(stem)
+        } ?: all.singleOrNull()
+    }
 
     @Synchronized
     fun stop(inst: Instance) {

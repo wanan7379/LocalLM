@@ -1,7 +1,7 @@
 # LocalLM
 
 在手机和电脑上跑本地大模型：Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，
-聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.5**。模型权重、会话、训练数据都在本机，不经过云端。
+聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.6**。模型权重、会话、训练数据都在本机，不经过云端。
 
 - 推理内核：`llama.cpp`（CUDA / Vulkan / Metal / CPU）
 - 语音转写：`whisper.cpp`（macOS 改用 Voxtral 音频模型）
@@ -27,16 +27,16 @@
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.9.5 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.9.5 | 免安装 zip / MSI，自带 JRE 17，x64，可选 CUDA 加速包 |
-| Linux | ✅ 0.9.5 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17，x64 可选 CUDA 加速包 |
-| macOS | ✅ 0.9.5 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
-| Docker / Kubernetes | ✅ 0.9.5 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
-| HarmonyOS NEXT | ⚠️ 0.9.5 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
-| iOS | ✅ 0.9.5 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
+| Android | ✅ 0.9.6 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.9.6 | 免安装 zip / MSI，自带 JRE 17，x64，可选 CUDA 加速包 |
+| Linux | ✅ 0.9.6 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17，x64 可选 CUDA 加速包 |
+| macOS | ✅ 0.9.6 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
+| Docker / Kubernetes | ✅ 0.9.6 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
+| HarmonyOS NEXT | ⚠️ 0.9.6 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
+| iOS | ✅ 0.9.6 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
 | 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
 
-各端能力（0.9.5）：
+各端能力（0.9.6）：
 
 | 能力 | Android | Windows/Linux/macOS | Docker / K8s | HarmonyOS | iOS |
 | --- | --- | --- | --- | --- | --- |
@@ -51,14 +51,14 @@
 
 ## 下载
 
-到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.5-*`：
+到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.6-*`：
 
 - Android：`arm64-debug.apk`
 - Windows：`win64.zip` / `win64.msi`
 - Linux：`linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}`
 - macOS：`macos-{arm64,x64}.{pkg,dmg}`
 - 桌面 N 卡加速（可选）：`cuda-win64.zip` / `cuda-linux-x64.tar.zst`
-- 容器部署材料：`locallm-container-0.9.5.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
+- 容器部署材料：`locallm-container-0.9.6.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
 - 校验：`SHA256SUMS` 与 `SHA256SUMS.asc`
 
 一键安装：
@@ -86,17 +86,19 @@ curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/inst
 ```
 
 国内网络：GitHub 不通时安装脚本与各端自动更新会自动改用
-[Gitee 镜像](https://gitee.com/wanan7379/LocalLM/releases)，也可以显式指定
-`LOCALLM_MIRROR=gitee`。详见 [安装与快速开始](docs/安装.md)。
+[Gitee 镜像](https://gitee.com/wananonline/LocalLM/releases)，也可以显式指定
+`LOCALLM_MIRROR=gitee`。镜像单文件上限 100 MB，因此自动更新覆盖 APK 与 Linux arm64 安装包；
+桌面 / macOS 的大安装包仍从 GitHub 下载（Gitee 页可查版本与更新说明）。
+详见 [安装与快速开始](docs/安装.md)。
 
 服务端也可以直接跑在容器里：
 
 ```bash
 # 本地构建镜像（基于 Releases 的 deb），再起容器
-./deploy/scripts/docker-build.sh -v 0.9.5
+./deploy/scripts/docker-build.sh -v 0.9.6
 ./deploy/scripts/docker-run-cpu.sh        # 8080
 ./deploy/scripts/docker-run-gpu.sh        # 8081，需要 /dev/dri（Intel / AMD）
-./deploy/scripts/docker-build.sh --backend cuda -v 0.9.5
+./deploy/scripts/docker-build.sh --backend cuda -v 0.9.6
 ./deploy/scripts/docker-run-nvidia.sh     # 8082，需要 NVIDIA 驱动与 nvidia-container-toolkit
 ```
 

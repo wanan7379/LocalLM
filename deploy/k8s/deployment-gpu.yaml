@@ -1,0 +1,82 @@
+# 可选：Vulkan GPU 版（Intel / AMD 显卡）。与 CPU 版共用模型卷，二选一运行。
+# 用法见 docs/容器部署.md 或 deploy/scripts/k8s-deploy.sh --gpu
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: locallm-gpu
+  namespace: locallm
+  labels:
+    app.kubernetes.io/name: locallm
+    app.kubernetes.io/component: gateway-gpu
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: locallm-gpu
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: locallm-gpu
+    spec:
+      terminationGracePeriodSeconds: 30
+      # 需要宿主机有 /dev/dri（按节点名改，或删掉这段用默认调度）
+      nodeSelector:
+        kubernetes.io/hostname: CHANGE_ME
+      containers:
+        - name: locallm
+          image: locallm:0.9.3
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: LOCALLM_GPU
+              value: "1"
+          envFrom:
+            - configMapRef:
+                name: locallm-config
+            - secretRef:
+                name: locallm-secret
+                optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: dri
+              mountPath: /dev/dri
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 1Gi
+            limits:
+              memory: 8Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: locallm-data
+        - name: dri
+          hostPath:
+            path: /dev/dri
+            type: Directory

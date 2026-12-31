@@ -1,0 +1,16 @@
+# 模型卷：/data/models 放 *.gguf，/data/logs 放实例日志。
+# 集群没有默认 StorageClass 时，把 storageClassName 改成自己的（或写 hostPath 的 PV）。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: locallm-data
+  namespace: locallm
+  labels:
+    app.kubernetes.io/name: locallm
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  # storageClassName: standard

@@ -1,0 +1,74 @@
+# CPU 版聚合服务：一个 Pod = 一个网关进程，内部按模型起多个 llama-server 实例，
+# 对外统一走 8080 的 OpenAI 兼容入口。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: locallm
+  namespace: locallm
+  labels:
+    app.kubernetes.io/name: locallm
+    app.kubernetes.io/component: gateway
+spec:
+  # 网关 + 实例端口都在同一个容器里，不能多副本
+  replicas: 1
+  # 模型常驻内存，滚动更新会短暂出现两份；直接停旧起新
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: locallm
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: locallm
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: locallm
+          image: locallm:0.9.3
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: locallm-config
+            - secretRef:
+                name: locallm-secret
+                optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          # 没有模型时网关也会起，/health 直接返回 200（models: 0）
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 1Gi
+            limits:
+              # 按实际模型大小调整：Q4 的 3B 大约需要 3Gi
+              memory: 8Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: locallm-data

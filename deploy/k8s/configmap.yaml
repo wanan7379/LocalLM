@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: locallm-config
+  namespace: locallm
+  labels:
+    app.kubernetes.io/name: locallm
+data:
+  # 网关端口（容器内监听 0.0.0.0）
+  LOCALLM_PORT: "8080"
+  # 1 = 容器里优先走 Vulkan，初始化失败自动回退 CPU
+  LOCALLM_GPU: "0"
+  # 别名=文件.gguf，逗号或换行分隔；留空表示扫描 /data/models 下全部非 mmproj 的 gguf
+  LOCALLM_MODELS: ""

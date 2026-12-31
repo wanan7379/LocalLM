@@ -1,0 +1,59 @@
+# LocalLM 容器编排：CPU 与 GPU 两个服务（GPU 走 profile，默认不启动）
+#
+#   docker compose up -d                     # 只起 locallm（CPU，8080）
+#   docker compose --profile gpu up -d       # 额外起 locallm-gpu（8081）
+#   docker compose logs -f locallm
+#
+# 模型放到命名卷 locallm-data 的 models/ 下，或用 LOCALLM_MODELS 指定文件名。
+
+services:
+  locallm:
+    build:
+      context: .
+      args:
+        VERSION: "0.9.3"
+    image: locallm:0.9.3
+    container_name: locallm
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - locallm-data:/data
+    environment:
+      LOCALLM_PORT: "8080"
+      LOCALLM_MODELS: "${LOCALLM_MODELS:-}"
+      LOCALLM_API_KEY: "${LOCALLM_API_KEY:-}"
+      LOCALLM_GPU: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  locallm-gpu:
+    profiles: ["gpu"]
+    build:
+      context: .
+      args:
+        VERSION: "0.9.3"
+    image: locallm:0.9.3
+    container_name: locallm-gpu
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    volumes:
+      - locallm-gpu-data:/data
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+    environment:
+      LOCALLM_PORT: "8080"
+      LOCALLM_MODELS: "${LOCALLM_MODELS:-}"
+      LOCALLM_API_KEY: "${LOCALLM_API_KEY:-}"
+      LOCALLM_GPU: "1"
+
+volumes:
+  locallm-data:
+  locallm-gpu-data:

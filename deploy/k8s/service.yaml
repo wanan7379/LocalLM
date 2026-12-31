@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: locallm
+  namespace: locallm
+  labels:
+    app.kubernetes.io/name: locallm
+spec:
+  # 集群内用 locallm.locallm.svc:8080 访问；
+  # 对外暴露改成 NodePort（配合 nodePort: 30080）或 LoadBalancer
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: locallm
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

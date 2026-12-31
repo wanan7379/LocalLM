@@ -71,10 +71,11 @@ object MultiServer {
     }
 
     @Synchronized
-    fun add(model: File, gpu: Boolean, port: Int? = null, gatewayPort: Int = 8080): Instance {
-        val alias = uniqueAlias(Engine.shortName(model))
+    fun add(model: File, gpu: Boolean, port: Int? = null, gatewayPort: Int = 8080, alias: String? = null): Instance {
+        val name = alias?.takeIf { it.isNotBlank() } ?: Engine.shortName(model)
+        val finalAlias = uniqueAlias(name)
         val p = port ?: freePort(gatewayPort = gatewayPort)
-        val inst = Instance(++seq, model, alias, p).apply { this.gpu = gpu }
+        val inst = Instance(++seq, model, finalAlias, p).apply { this.gpu = gpu }
         instances.add(inst)
         start(inst)
         return inst

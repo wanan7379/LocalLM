@@ -33,9 +33,25 @@ let key = "test-key"
 print("== 模型列表")
 do {
     let models = try await ChatApi.models(baseUrl: base, key: key)
-    check("解析 /models", models == ["alpha", "beta"], "\(models)")
+    check("解析 /models 并过滤 mmproj / .bin", models == ["alpha", "beta"], "\(models)")
 } catch {
     check("解析 /models", false, "\(error)")
+}
+
+print("== 链路日志")
+do {
+    let rows = try await ChatApi.logs(baseUrl: base, key: key, limit: 5)
+    check("解析 /v1/logs", rows.count == 2, "\(rows.count)")
+    check("日志字段完整",
+          rows.first?.source == "127.0.0.1" && rows.first?.model == "alpha"
+          && rows.first?.status == 200 && rows.first?.ms == 42,
+          "\(String(describing: rows.first))")
+    check("日志行文本可展示", rows.first?.line.contains("200") == true, rows.first?.line ?? "nil")
+    let failed = rows.last
+    check("失败请求也能展示", failed?.status == 404 && failed?.line.hasPrefix("✗") == true,
+          failed?.line ?? "nil")
+} catch {
+    check("链路日志", false, "\(error)")
 }
 
 print("== 对话请求形状")
@@ -44,7 +60,8 @@ do {
         ChatMessage(role: .system, content: "你是本地助手"),
         ChatMessage(role: .user, content: "你好"),
     ]
-    let reply = try await ChatApi.chat(baseUrl: base, key: key, model: "alpha", messages: turns, webSearch: true)
+    let reply = try await ChatApi.chat(baseUrl: base, key: key, model: "alpha", messages: turns,
+                                       options: ChatOptions(webSearch: true))
     let e = echo(reply)
     check("拿到 reasoning_content", reply.reasoning == "想一想", reply.reasoning)
     check("model 透传", e["model"] as? String == "alpha", "\(e["model"] ?? "nil")")
@@ -61,6 +78,29 @@ do {
     check("system 内容原样发送", msgs.first?["content"] as? String == "你是本地助手", "\(msgs.first?["content"] ?? "")")
 } catch {
     check("对话请求", false, "\(error)")
+}
+
+print("== 参数与思考开关")
+do {
+    let turns = [ChatMessage(role: .user, content: "你好")]
+    var opts = ChatOptions()
+    opts.thinking = false
+    opts.temperature = 0.3
+    opts.maxTokens = 256
+    opts.topK = 20
+    opts.seed = 7
+    let off = echo(try await ChatApi.chat(baseUrl: base, key: key, model: "local", messages: turns, options: opts))
+    check("关闭思考时 enable_thinking=false",
+          ((off["thinking"] as? [String: Any])?["enable_thinking"] as? Bool) == false, "\(off["thinking"] ?? "nil")")
+    check("关闭思考时 reasoning_format=none", off["reasoning_format"] as? String == "none",
+          "\(off["reasoning_format"] ?? "nil")")
+    check("参数透传 temperature", (off["temperature"] as? Double) == 0.3, "\(off["temperature"] ?? "nil")")
+    check("参数透传 max_tokens", (off["max_tokens"] as? Int) == 256, "\(off["max_tokens"] ?? "nil")")
+    check("参数透传 top_k", (off["top_k"] as? Int) == 20, "\(off["top_k"] ?? "nil")")
+    check("参数透传 seed", (off["seed"] as? Int) == 7, "\(off["seed"] ?? "nil")")
+    check("model=local 直接透传", off["model"] as? String == "local", "\(off["model"] ?? "nil")")
+} catch {
+    check("参数与思考开关", false, "\(error)")
 }
 
 print("== 图片消息（多模态）")

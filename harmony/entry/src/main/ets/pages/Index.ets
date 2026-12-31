@@ -1,4 +1,4 @@
-import { ChatApi, ChatMessage } from '../common/ChatApi';
+import { ChatApi, ChatMessage, ChatOptions, LogRow } from '../common/ChatApi';
 import { Config } from '../common/Config';
 import photoAccessHelper from '@ohos.file.photoAccessHelper';
 import fs from '@ohos.file.fs';
@@ -6,7 +6,7 @@ import util from '@ohos.util';
 
 /**
  * 对话页：设置服务地址后即可与 LocalLM 的统一入口网关对话。
- * 鸿蒙端不做本地推理，只作为局域网里的客户端。
+ * 鸿蒙端不做本地推理，只作为局域网/隧道另一端的客户端。
  */
 @Entry
 @Component
@@ -19,9 +19,59 @@ struct Index {
   @State model: string = Config.model;
   @State status: string = '未连接';
   @State webSearch: boolean = Config.webSearch;
+  @State thinking: boolean = Config.thinking;
+  /** 服务端返回的基座模型（已过滤 mmproj 与 .bin） */
+  @State models: string[] = [];
   /** 待发送图片（data URL），最多 3 张 */
   @State pendingImages: string[] = [];
+
+  // 设置页
+  @State showSettings: boolean = false;
+  @State mode: string = Config.mode;
+  @State logs: LogRow[] = [];
+  @State temperature: string = `${Config.temperature}`;
+  @State maxTokens: string = `${Config.maxTokens}`;
+  @State topP: string = `${Config.topP}`;
+  @State topK: string = `${Config.topK}`;
+  @State minP: string = `${Config.minP}`;
+  @State repeatPenalty: string = `${Config.repeatPenalty}`;
+  @State seed: string = `${Config.seed}`;
+
   private scroller: Scroller = new Scroller();
+
+  /** 字符串 → 数字，非法时用默认值，避免输入过程中的空串把参数写成 NaN */
+  private num(v: string, def: number): number {
+    const n: number = parseFloat(v);
+    return isNaN(n) ? def : n;
+  }
+
+  private options(): ChatOptions {
+    const o = new ChatOptions();
+    o.temperature = this.num(this.temperature, Config.temperature);
+    o.maxTokens = Math.round(this.num(this.maxTokens, Config.maxTokens));
+    o.topP = this.num(this.topP, Config.topP);
+    o.topK = Math.round(this.num(this.topK, Config.topK));
+    o.minP = this.num(this.minP, Config.minP);
+    o.repeatPenalty = this.num(this.repeatPenalty, Config.repeatPenalty);
+    o.seed = Math.round(this.num(this.seed, Config.seed));
+    o.thinking = this.thinking;
+    o.webSearch = this.webSearch;
+    return o;
+  }
+
+  /** 参数落盘，下次进设置页还是这套值 */
+  private persist(): void {
+    const o: ChatOptions = this.options();
+    Config.temperature = o.temperature;
+    Config.maxTokens = o.maxTokens;
+    Config.topP = o.topP;
+    Config.topK = o.topK;
+    Config.minP = o.minP;
+    Config.repeatPenalty = o.repeatPenalty;
+    Config.seed = o.seed;
+    Config.thinking = o.thinking;
+    Config.webSearch = o.webSearch;
+  }
 
   async connect(): Promise<void> {
     this.busy = true;
@@ -32,10 +82,16 @@ struct Index {
       this.status = '连接失败：检查地址、API Key 与局域网访问';
       return;
     }
+    this.models = list;
     this.status = `已连接 · ${list.length} 个模型`;
-    if (this.model === 'local') {
-      this.model = list[0];
+    if (this.model.length === 0 || this.model === 'local') {
+      this.model = 'local';
     }
+    this.logs = await ChatApi.logs(this.baseUrl, this.apiKey, 20);
+  }
+
+  async refreshLogs(): Promise<void> {
+    this.logs = await ChatApi.logs(this.baseUrl, this.apiKey, 20);
   }
 
   /** 相册选图，读成 base64 data URL 随消息发出（走服务端多模态） */
@@ -79,6 +135,7 @@ struct Index {
     }
     this.input = '';
     this.pendingImages = [];
+    this.persist();
     this.messages.push({ role: 'user', content: text, images: imgs });
     this.busy = true;
     const turns: ChatMessage[] = [
@@ -90,7 +147,7 @@ struct Index {
       }
     });
     try {
-      const reply = await ChatApi.chat(this.baseUrl, this.apiKey, this.model, turns, this.webSearch);
+      const reply = await ChatApi.chat(this.baseUrl, this.apiKey, this.model, turns, this.options());
       if (reply.reasoning.length > 0) {
         this.messages.push({ role: 'reasoning', content: reply.reasoning });
       }
@@ -104,20 +161,233 @@ struct Index {
     }
   }
 
-  build() {
-    Column() {
-      Text('LocalLM')
-        .fontSize(22)
-        .fontWeight(FontWeight.Bold)
-        .fontColor('#F2F4F8')
-        .width('100%')
-        .padding({ left: 16, top: 12, bottom: 4 })
+  @Builder
+  paramRow(label: string, value: string, field: string) {
+    Row({ space: 8 }) {
+      Text(label)
+        .fontSize(12)
+        .fontColor('#9AA4B2')
+        .width(96)
+      TextInput({ text: value })
+        .layoutWeight(1)
+        .height(34)
+        .fontSize(12)
+        .backgroundColor('#1B2027')
+        .fontColor('#E6EAF0')
+        .onChange((v: string) => { this.setParam(field, v); })
+    }
+    .width('100%')
+    .padding({ top: 4, bottom: 4 })
+  }
 
-      Text(this.status)
+  /** 按字段名写回参数，避免给 @Builder 传函数 */
+  private setParam(field: string, v: string): void {
+    if (field === 'temperature') {
+      this.temperature = v;
+    } else if (field === 'max_tokens') {
+      this.maxTokens = v;
+    } else if (field === 'top_p') {
+      this.topP = v;
+    } else if (field === 'top_k') {
+      this.topK = v;
+    } else if (field === 'min_p') {
+      this.minP = v;
+    } else if (field === 'repeat_penalty') {
+      this.repeatPenalty = v;
+    } else if (field === 'seed') {
+      this.seed = v;
+    }
+    this.persist();
+  }
+
+  @Builder
+  modeButton(label: string, value: string) {
+    Button(label)
+      .height(32)
+      .fontSize(12)
+      .backgroundColor(this.mode === value ? '#8AB4F8' : '#1B2027')
+      .fontColor(this.mode === value ? '#0F1318' : '#9AA4B2')
+      .onClick(() => {
+        this.mode = value;
+        Config.mode = value;
+        this.baseUrl = Config.preset(value);
+      })
+  }
+
+  @Builder
+  settingsPanel() {
+    Column({ space: 8 }) {
+      Row() {
+        Button('返回')
+          .height(32)
+          .fontSize(12)
+          .backgroundColor('#1B2027')
+          .fontColor('#9AA4B2')
+          .onClick(() => {
+            this.persist();
+            this.showSettings = false;
+          })
+        Text('对话参数')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#F2F4F8')
+          .margin({ left: 12 })
+        Blank()
+        Button('刷新日志')
+          .height(32)
+          .fontSize(12)
+          .onClick(() => { this.refreshLogs(); })
+      }
+      .width('100%')
+
+      Text(Config.summary())
+        .fontSize(11)
+        .fontColor('#9AA4B2')
+        .width('100%')
+
+      Text('连接方式')
         .fontSize(12)
         .fontColor('#9AA4B2')
         .width('100%')
-        .padding({ left: 16, bottom: 8 })
+      Row({ space: 8 }) {
+        this.modeButton('局域网直连', 'direct')
+        this.modeButton('cloudflared', 'cloudflare')
+        this.modeButton('EasyTier', 'easytier')
+      }
+      .width('100%')
+
+      TextInput({ text: this.baseUrl, placeholder: 'http://192.168.1.23:8080/v1' })
+        .height(36)
+        .fontSize(12)
+        .backgroundColor('#1B2027')
+        .fontColor('#E6EAF0')
+        .onChange((v: string) => { this.baseUrl = v; })
+      TextInput({ text: this.apiKey, placeholder: 'API Key（可空）' })
+        .height(36)
+        .fontSize(12)
+        .type(InputType.Password)
+        .backgroundColor('#1B2027')
+        .fontColor('#E6EAF0')
+        .onChange((v: string) => {
+          this.apiKey = v;
+          Config.apiKey = v;
+        })
+      Row({ space: 8 }) {
+        Button('连接并保存')
+          .height(34)
+          .fontSize(12)
+          .enabled(!this.busy)
+          .onClick(() => {
+            Config.baseUrl = this.baseUrl;
+            Config.savePreset(this.baseUrl, this.mode);
+            this.connect();
+          })
+        Text(this.status)
+          .fontSize(11)
+          .fontColor('#9AA4B2')
+          .layoutWeight(1)
+      }
+      .width('100%')
+
+      Text('采样参数')
+        .fontSize(12)
+        .fontColor('#9AA4B2')
+        .width('100%')
+      this.paramRow('temperature', this.temperature, 'temperature')
+      this.paramRow('max_tokens', this.maxTokens, 'max_tokens')
+      this.paramRow('top_p', this.topP, 'top_p')
+      this.paramRow('top_k', this.topK, 'top_k')
+      this.paramRow('min_p', this.minP, 'min_p')
+      this.paramRow('repeat_penalty', this.repeatPenalty, 'repeat_penalty')
+      this.paramRow('seed（-1 随机）', this.seed, 'seed')
+
+      Row({ space: 8 }) {
+        Text('思考链路')
+          .fontSize(12)
+          .fontColor('#9AA4B2')
+        Toggle({ type: ToggleType.Switch, isOn: this.thinking })
+          .onChange((v: boolean) => {
+            this.thinking = v;
+            Config.thinking = v;
+          })
+        Blank()
+      }
+      .width('100%')
+
+      Row({ space: 8 }) {
+        Text('思考时联网补充')
+          .fontSize(12)
+          .fontColor('#9AA4B2')
+        Toggle({ type: ToggleType.Switch, isOn: this.webSearch })
+          .onChange((v: boolean) => {
+            this.webSearch = v;
+            Config.webSearch = v;
+          })
+        Blank()
+      }
+      .width('100%')
+
+      Text('链路日志（最近 20 条）')
+        .fontSize(12)
+        .fontColor('#9AA4B2')
+        .width('100%')
+      if (this.logs.length === 0) {
+        Text('还没有记录。连接成功后这里会显示来源 IP、模型、状态码与耗时。')
+          .fontSize(11)
+          .fontColor('#8A94A6')
+          .width('100%')
+      } else {
+        List({ space: 4 }) {
+          ForEach(this.logs, (r: LogRow, i: number) => {
+            ListItem() {
+              Text(ChatApi.logLine(r))
+                .fontSize(11)
+                .fontColor(r.status < 300 ? '#BFD2CF' : '#F58A8A')
+                .width('100%')
+            }
+            .key(`log-${i}-${r.time}`)
+          }, (r: LogRow, i: number) => `log-${i}-${r.time}`)
+        }
+        .height(160)
+        .width('100%')
+      }
+
+      Text('参数只作用于聚合接口模型；没网时联网补充会自动跳过，不经过第三方模型。')
+        .fontSize(11)
+        .fontColor('#8A94A6')
+        .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .padding(12)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  chatPanel() {
+    Column() {
+      Row() {
+        Column() {
+          Text('LocalLM')
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#F2F4F8')
+          Text(this.status)
+            .fontSize(12)
+            .fontColor('#9AA4B2')
+            .margin({ top: 2 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Button('设置')
+          .height(32)
+          .fontSize(12)
+          .backgroundColor('#1B2027')
+          .fontColor('#9AA4B2')
+          .onClick(() => { this.showSettings = true; })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 12, top: 12, bottom: 8 })
 
       Row({ space: 8 }) {
         TextInput({ text: this.baseUrl, placeholder: 'http://192.168.1.23:8080/v1' })
@@ -136,7 +406,7 @@ struct Index {
       .padding({ left: 12, right: 12, bottom: 6 })
 
       Row({ space: 8 }) {
-        Text('联网搜索')
+        Text('联网补充')
           .fontSize(12)
           .fontColor('#9AA4B2')
         Toggle({ type: ToggleType.Switch, isOn: this.webSearch })
@@ -144,29 +414,47 @@ struct Index {
             this.webSearch = v;
             Config.webSearch = v;
           })
+        Text('思考')
+          .fontSize(12)
+          .fontColor('#9AA4B2')
+        Toggle({ type: ToggleType.Switch, isOn: this.thinking })
+          .onChange((v: boolean) => {
+            this.thinking = v;
+            Config.thinking = v;
+          })
         Blank()
       }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 6 })
 
-      Row({ space: 8 }) {
-        TextInput({ text: this.model, placeholder: '模型名，如 qwen2.5-0.5b-instruct' })
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(12)
-          .backgroundColor('#1B2027')
-          .fontColor('#E6EAF0')
-          .onChange((v: string) => { this.model = v; })
-        TextInput({ text: this.apiKey, placeholder: 'API Key（可空）' })
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(12)
-          .type(InputType.Password)
-          .backgroundColor('#1B2027')
-          .fontColor('#E6EAF0')
-          .onChange((v: string) => { this.apiKey = v; })
+      // 模型只列聚合入口与运行中的基座；mmproj / .bin 在 ChatApi.models 里已过滤
+      Scroll() {
+        Row({ space: 8 }) {
+          Button('聚合接口')
+            .height(30)
+            .fontSize(11)
+            .backgroundColor(this.model === 'local' ? '#8AB4F8' : '#1B2027')
+            .fontColor(this.model === 'local' ? '#0F1318' : '#9AA4B2')
+            .onClick(() => {
+              this.model = 'local';
+              Config.model = 'local';
+            })
+          ForEach(this.models, (id: string, i: number) => {
+            Button(id)
+              .height(30)
+              .fontSize(11)
+              .backgroundColor(this.model === id ? '#8AB4F8' : '#1B2027')
+              .fontColor(this.model === id ? '#0F1318' : '#9AA4B2')
+              .onClick(() => {
+                this.model = id;
+                Config.model = id;
+              })
+          }, (id: string, i: number) => `m-${i}-${id}`)
+        }
       }
-      .padding({ left: 12, right: 12, bottom: 8 })
+      .scrollable(ScrollDirection.Horizontal)
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 6 })
 
       List({ space: 8, scroller: this.scroller }) {
         ForEach(this.messages, (m: ChatMessage, i: number) => {
@@ -211,6 +499,18 @@ struct Index {
           .onClick(() => { this.send(); })
       }
       .padding(12)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  build() {
+    Column() {
+      if (this.showSettings) {
+        this.settingsPanel()
+      } else {
+        this.chatPanel()
+      }
     }
     .width('100%')
     .height('100%')

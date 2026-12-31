@@ -13,6 +13,31 @@ export interface ChatReply {
   reasoning: string;
 }
 
+/** 网关链路日志的一行：谁、什么时候、用什么模型、状态码与耗时 */
+export interface LogRow {
+  time: number;
+  source: string;
+  method: string;
+  path: string;
+  model: string;
+  status: number;
+  ms: number;
+}
+
+/** 聚合接口模型的采样/思考参数（设置页可调，与桌面 ChatParams 对齐） */
+export class ChatOptions {
+  temperature: number = 0.7;
+  maxTokens: number = 768;
+  topP: number = 0.95;
+  topK: number = 40;
+  minP: number = 0.05;
+  repeatPenalty: number = 1.1;
+  /** -1 = 每次随机 */
+  seed: number = -1;
+  thinking: boolean = true;
+  webSearch: boolean = false;
+}
+
 interface ApiError {
   message?: string;
 }
@@ -34,19 +59,8 @@ interface ModelsResp {
   data?: ModelItem[];
 }
 
-class ThinkingArgs {
-  enable_thinking: boolean = true;
-}
-
-class ChatBody {
-  model: string = 'local';
-  messages: object[] = [];
-  stream: boolean = false;
-  temperature: number = 0.7;
-  max_tokens: number = 768;
-  chat_template_kwargs: ThinkingArgs = new ThinkingArgs();
-  reasoning_format: string = 'deepseek';
-  web_search: boolean = false;
+interface LogResp {
+  data?: LogRow[];
 }
 
 interface ImageUrl {
@@ -59,7 +73,31 @@ interface ContentPart {
   image_url?: ImageUrl;
 }
 
-/** OpenAI 兼容接口的最小封装（/models 与 /chat/completions） */
+class ThinkingArgs {
+  enable_thinking: boolean = true;
+
+  constructor(thinking: boolean) {
+    this.enable_thinking = thinking;
+  }
+}
+
+class ChatBody {
+  model: string = 'local';
+  messages: object[] = [];
+  stream: boolean = false;
+  temperature: number = 0.7;
+  max_tokens: number = 768;
+  top_p: number = 0.95;
+  top_k: number = 40;
+  min_p: number = 0.05;
+  repeat_penalty: number = 1.1;
+  seed: number = -1;
+  chat_template_kwargs: ThinkingArgs = new ThinkingArgs(true);
+  reasoning_format: string = 'deepseek';
+  web_search: boolean = false;
+}
+
+/** OpenAI 兼容接口的最小封装（/models、/chat/completions、/logs） */
 export class ChatApi {
   private static headers(key: string): Record<string, string> {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -83,12 +121,43 @@ export class ChatApi {
       }
       const body = JSON.parse(res.result as string) as ModelsResp;
       const list = body.data ?? [];
-      return list.map((m: ModelItem) => m.id);
+      // 只留可以对话的基座：mmproj 视觉投影与 whisper 的 .bin 不能当对话模型
+      return list.map((m: ModelItem) => m.id)
+        .filter((id: string) => !id.startsWith('mmproj-') && !id.endsWith('.bin'));
     } catch (e) {
       return [];
     } finally {
       req.destroy();
     }
+  }
+
+  /** 聚合接口链路日志：GET /v1/logs（需要 API Key） */
+  static async logs(baseUrl: string, key: string, limit: number = 30): Promise<LogRow[]> {
+    const req = http.createHttp();
+    try {
+      const res = await req.request(`${baseUrl}/logs?limit=${limit}`, {
+        method: http.RequestMethod.GET,
+        header: ChatApi.headers(key),
+        connectTimeout: 8000,
+        readTimeout: 15000,
+      });
+      if (res.responseCode !== 200) {
+        return [];
+      }
+      const body = JSON.parse(res.result as string) as LogResp;
+      return body.data ?? [];
+    } catch (e) {
+      return [];
+    } finally {
+      req.destroy();
+    }
+  }
+
+  /** 日志行展示文本 */
+  static logLine(r: LogRow): string {
+    const ok: boolean = r.status >= 200 && r.status < 300;
+    const m: string = r.model.length > 0 ? ` · ${r.model}` : '';
+    return `${ok ? '✓' : '✗'} ${r.method} ${r.path}${m} · ${r.status} · ${r.ms}ms · ${r.source}`;
   }
 
   /** 气泡展示文本：只有图片没有文字时给个占位 */
@@ -119,14 +188,23 @@ export class ChatApi {
     key: string,
     model: string,
     messages: ChatMessage[],
-    webSearch: boolean = false,
+    options: ChatOptions = new ChatOptions(),
   ): Promise<ChatReply> {
     const req = http.createHttp();
     try {
       const payload = new ChatBody();
       payload.model = model;
       payload.messages = messages.map((m: ChatMessage) => ChatApi.encode(m));
-      payload.web_search = webSearch;
+      payload.temperature = options.temperature;
+      payload.max_tokens = options.maxTokens;
+      payload.top_p = options.topP;
+      payload.top_k = options.topK;
+      payload.min_p = options.minP;
+      payload.repeat_penalty = options.repeatPenalty;
+      payload.seed = options.seed;
+      payload.chat_template_kwargs = new ThinkingArgs(options.thinking);
+      payload.reasoning_format = options.thinking ? 'deepseek' : 'none';
+      payload.web_search = options.webSearch;
       const res = await req.request(`${baseUrl}/chat/completions`, {
         method: http.RequestMethod.POST,
         header: ChatApi.headers(key),

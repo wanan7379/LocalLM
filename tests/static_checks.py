@@ -196,6 +196,17 @@ def main():
     check("iOS 录音走 16k wav（whisper 能解）",
           "16000" in ios_content or "16_000" in ios_content, "检查录音采样率")
     check("iOS 用 PhotosPicker（免相册权限）", "PhotosPicker" in ios_content)
+    check("iOS 有对话参数模型", "struct ChatOptions" in ios_api and "thinking" in ios_api, "ChatApi.swift")
+    check("iOS 拉取链路日志", "static func logs(" in ios_api and "/logs" in ios_api, "ChatApi.swift")
+    check("iOS 过滤 mmproj / .bin", "mmproj-" in ios_api and ".bin" in ios_api, "ChatApi.swift")
+    check("iOS 设置页有连接方式选择",
+          "cloudflared" in ios_content and "EasyTier" in ios_content, "ContentView.swift")
+    check("iOS 设置页有对话参数与链路日志",
+          "对话参数" in ios_content and "链路日志" in ios_content, "ContentView.swift")
+    check("iOS 对话可切聚合入口", "聚合接口（自动路由）" in ios_content, "ContentView.swift")
+    check("iOS Config 有参数持久化",
+          "static var thinking" in read("ios/LocalLM/Config.swift") and "static var temperature" in read("ios/LocalLM/Config.swift"),
+          "Config.swift")
 
     section("鸿蒙工程")
     module = read("harmony/entry/src/main/module.json5")
@@ -215,6 +226,15 @@ def main():
     check("鸿蒙相册选图 API 有导入", "photoAccessHelper" in h_index and "@ohos.file.photoAccessHelper" in h_index)
     check("鸿蒙 base64 编码有导入", "@ohos.util" in h_index)
     check("鸿蒙默认端口 8080", "8080" in read("harmony/entry/src/main/ets/common/Config.ets"))
+    check("鸿蒙有对话参数模型", "class ChatOptions" in h_api and "temperature" in h_api, "ChatApi.ets")
+    check("鸿蒙拉取链路日志", "static async logs(" in h_api and "/logs" in h_api, "ChatApi.ets")
+    check("鸿蒙过滤 mmproj / .bin", "mmproj-" in h_api and ".bin" in h_api, "ChatApi.ets")
+    check("鸿蒙设置页有参数与日志",
+          "对话参数" in h_index and "链路日志" in h_index, "Index.ets")
+    check("鸿蒙支持直连/隧道/EasyTier 地址",
+          "cloudflared" in h_index and "EasyTier" in h_index and "easytier" in h_index, "Index.ets")
+    check("鸿蒙 Config 有参数持久化",
+          "static temperature" in read("harmony/entry/src/main/ets/common/Config.ets"), "Config.ets")
 
     section("脚本与部署清单")
     bad = []

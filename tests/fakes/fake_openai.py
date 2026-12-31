@@ -42,8 +42,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         record({"method": "GET", "path": self.path, "auth": self.headers.get("Authorization")})
+        if "/logs" in self.path:
+            self._json(200, {"object": "list", "data": [
+                {"time": 1735689600000, "source": "127.0.0.1", "method": "POST",
+                 "path": "/v1/chat/completions", "model": "alpha", "status": 200, "ms": 42},
+                {"time": 1735689660000, "source": "10.0.0.2", "method": "POST",
+                 "path": "/v1/chat/completions", "model": "nope", "status": 404, "ms": 3},
+            ]})
+            return
         if self.path.endswith("/models"):
-            self._json(200, {"object": "list", "data": [{"id": "alpha"}, {"id": "beta"}]})
+            # 故意混入 mmproj 视觉投影与 whisper 的 .bin：客户端必须自己过滤掉
+            self._json(200, {"object": "list", "data": [
+                {"id": "alpha"}, {"id": "beta"},
+                {"id": "mmproj-alpha"}, {"id": "ggml-tiny.bin"},
+            ]})
             return
         self._json(404, {"error": {"message": "not found"}})
 
@@ -77,6 +89,13 @@ class Handler(BaseHTTPRequestHandler):
                 "reasoning_format": body.get("reasoning_format"),
                 "web_search": body.get("web_search"),
                 "stream": body.get("stream"),
+                "temperature": body.get("temperature"),
+                "max_tokens": body.get("max_tokens"),
+                "top_p": body.get("top_p"),
+                "top_k": body.get("top_k"),
+                "min_p": body.get("min_p"),
+                "repeat_penalty": body.get("repeat_penalty"),
+                "seed": body.get("seed"),
                 "auth": self.headers.get("Authorization"),
             }
             self._json(200, {"choices": [{"index": 0, "message": {

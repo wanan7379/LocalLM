@@ -10,7 +10,9 @@ struct ContentView: View {
     @State private var baseUrl = Config.baseUrl
     @State private var apiKey = Config.apiKey
     @State private var model = Config.model
-    @State private var search = Config.webSearch
+    @State private var mode = Config.mode
+    @State private var options = Config.options()
+    @State private var logs: [GatewayLogRow] = []
     @State private var models: [String] = []
     @State private var status = "未连接"
     @State private var showSettings = false
@@ -107,11 +109,14 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView(baseUrl: $baseUrl, apiKey: $apiKey, model: $model,
-                             search: $search, models: models, status: $status) {
+                             mode: $mode, options: $options, models: models, status: $status,
+                             logs: logs, onRefreshLogs: { Task { await loadLogs() } }) {
                     Config.baseUrl = baseUrl
                     Config.apiKey = apiKey
                     Config.model = model
-                    Config.webSearch = search
+                    Config.mode = mode
+                    Config.savePreset(baseUrl, for: mode)
+                    Config.apply(options)
                     Task { await connect() }
                 }
             }
@@ -125,10 +130,16 @@ struct ContentView: View {
             let list = try await ChatApi.models(baseUrl: baseUrl, key: apiKey)
             models = list
             status = "已连接 · \(list.count) 个模型"
-            if model == "local", let first = list.first { model = first }
+            if model == "local" || !list.contains(model) { model = "local" }
+            await loadLogs()
         } catch {
             status = "连接失败"
         }
+    }
+
+    /// 拉一次聚合接口的链路日志，确认请求真的到了服务端
+    private func loadLogs() async {
+        logs = (try? await ChatApi.logs(baseUrl: baseUrl, key: apiKey, limit: 30)) ?? []
     }
 
     private func send() {
@@ -144,7 +155,8 @@ struct ContentView: View {
         Task {
             defer { busy = false }
             do {
-                let reply = try await ChatApi.chat(baseUrl: baseUrl, key: apiKey, model: model, messages: turns, webSearch: search)
+                let reply = try await ChatApi.chat(baseUrl: baseUrl, key: apiKey, model: model,
+                                                   messages: turns, options: options)
                 if !reply.reasoning.isEmpty {
                     messages.append(ChatMessage(role: .reasoning, content: reply.reasoning))
                 }
@@ -235,41 +247,99 @@ private struct SettingsView: View {
     @Binding var baseUrl: String
     @Binding var apiKey: String
     @Binding var model: String
-    @Binding var search: Bool
+    @Binding var mode: String
+    @Binding var options: ChatOptions
     let models: [String]
     @Binding var status: String
+    let logs: [GatewayLogRow]
+    let onRefreshLogs: () -> Void
     let onSave: () -> Void
     @Environment(\.dismiss) private var dismiss
+
+    private var modeHint: String {
+        switch mode {
+        case "cloudflare":
+            return "填服务端「公网访问」里 cloudflared 给出的 https 域名，末尾加 /v1；域名每次重启都会变。"
+        case "easytier":
+            return "填服务端「公网访问」里 EasyTier 的虚拟 IP，例如 http://10.0.0.2:8080/v1；两端要在同一网络名/密码下。"
+        default:
+            return "填运行 LocalLM 的电脑/手机在同一局域网里的地址，例如 http://192.168.1.23:8080/v1。"
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("服务地址") {
+                Section("连接方式") {
+                    Picker("连接方式", selection: $mode) {
+                        Text("局域网直连").tag("direct")
+                        Text("cloudflared").tag("cloudflare")
+                        Text("EasyTier").tag("easytier")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: mode) { _, m in
+                        baseUrl = Config.preset(for: m)
+                    }
                     TextField("http://192.168.1.23:8080/v1", text: $baseUrl)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     SecureField("API Key（可空）", text: $apiKey)
+                    Text(modeHint).font(.caption).foregroundStyle(.secondary)
                 }
                 Section("模型") {
-                    TextField("模型名", text: $model)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if !models.isEmpty {
-                        Picker("运行中的模型", selection: $model) {
-                            ForEach(models, id: \.self) { Text($0).tag($0) }
+                    Picker("对话模型", selection: $model) {
+                        Text("聚合接口（自动路由）").tag("local")
+                        ForEach(models.filter { $0 != "local" }, id: \.self) { Text($0).tag($0) }
+                    }
+                    Text("只列基座对话模型与聚合入口；mmproj 视觉投影、whisper .bin 不会出现在这里。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("对话参数") {
+                    VStack(alignment: .leading) {
+                        Text("temperature · \(String(format: "%.2f", options.temperature))").font(.caption)
+                        Slider(value: $options.temperature, in: 0...2)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("top_p · \(String(format: "%.2f", options.topP))").font(.caption)
+                        Slider(value: $options.topP, in: 0...1)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("min_p · \(String(format: "%.2f", options.minP))").font(.caption)
+                        Slider(value: $options.minP, in: 0...1)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("repeat_penalty · \(String(format: "%.2f", options.repeatPenalty))").font(.caption)
+                        Slider(value: $options.repeatPenalty, in: 0.5...2)
+                    }
+                    Stepper("max_tokens · \(options.maxTokens)", value: $options.maxTokens, in: 64...32768, step: 64)
+                    Stepper("top_k · \(options.topK)", value: $options.topK, in: 0...200, step: 10)
+                    Stepper("seed · \(options.seed < 0 ? "随机" : "\(options.seed)")",
+                            value: $options.seed, in: -1...999999, step: 1)
+                }
+                Section("思考与联网") {
+                    Toggle("思考链路（先想再答）", isOn: $options.thinking)
+                    Toggle("思考时搜索网络资料补充", isOn: $options.webSearch)
+                    Text("联网由服务端网关执行 DuckDuckGo 搜索，再把结果注入上下文；没网时自动跳过，不经过第三方模型。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("链路日志") {
+                    Button("刷新最近请求") { onRefreshLogs() }
+                    if logs.isEmpty {
+                        Text("还没有记录。连接成功后这里会显示来源 IP、模型、状态码与耗时。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(logs.suffix(10).reversed()) { row in
+                            Text(row.line)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(row.status < 300 ? Color.primary : Color.red)
                         }
                     }
-                }
-                Section("联网搜索") {
-                    Toggle("让模型先联网搜索", isOn: $search)
-                    Text("由服务端网关执行 DuckDuckGo 搜索，再把结果注入上下文；关闭后纯本地回答。")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 } footer: {
-                    Text("iOS 端只做客户端，推理由同一局域网里运行 LocalLM 的电脑/手机完成；公网调试请用隧道并保留 API Key。")
+                    Text("iOS 端只做客户端，推理由局域网/隧道另一端运行 LocalLM 的电脑或手机完成；公网务必保留 API Key。")
                 }
             }
             .navigationTitle("设置")

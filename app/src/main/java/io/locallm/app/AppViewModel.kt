@@ -285,6 +285,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         EngineService.stop(getApplication())
     }
 
+    /** 「全部停止」之后按钮变成「全部启动」：把停掉的实例逐个拉起来 */
+    fun startAllInstances() {
+        val targets = ServerManager.instances.value.filter {
+            it.phase == ServerManager.Phase.STOPPED || it.phase == ServerManager.Phase.ERROR
+        }
+        if (targets.isEmpty()) return
+        EngineService.start(getApplication())
+        targets.forEach { ServerManager.start(it.id) }
+    }
+
     fun instanceLog(id: String): String = ServerManager.logOf(id)
 
     fun gpuAvailable(): Boolean = ServerManager.gpuAvailable()

@@ -15,13 +15,20 @@ data class Turn(val role: String, val content: String)
 object Engine {
 
     val root: File = File(System.getProperty("locallm.home") ?: System.getProperty("user.dir"))
-    val binDir: File = File(root, "bin").apply { mkdirs() }
+    /** 安装到 /usr 时二进制在只读目录，模型与日志仍写到用户目录 */
+    val binDir: File = File(System.getProperty("locallm.bin") ?: File(root, "bin").path).apply { mkdirs() }
     val modelsDir: File = File(root, "models").apply { mkdirs() }
     val logsDir: File = File(root, "logs").apply { mkdirs() }
 
     val isWin: Boolean = System.getProperty("os.name").lowercase().contains("win")
 
     fun bin(name: String): File = File(binDir, if (isWin) "$name.exe" else name)
+
+    /** Linux 发行包同时带 CPU 与 Vulkan 两个 llama-server，GPU 开关决定用哪个 */
+    fun serverBin(gpu: Boolean): File {
+        val vk = bin("llama-server-vulkan")
+        return if (gpu && vk.exists()) vk else bin("llama-server")
+    }
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -45,7 +52,7 @@ object Engine {
     /** 当前 llama-server 是否带 GPU 后端（Vulkan/CUDA） */
     fun gpuAvailable(): Boolean {
         gpuProbe?.let { return it }
-        val exe = bin("llama-server")
+        val exe = bin("llama-server-vulkan").takeIf { it.exists() } ?: bin("llama-server")
         val ok = if (!exe.exists()) {
             false
         } else {
@@ -101,7 +108,7 @@ object Engine {
         stopServer()
         stopping = false
         apiKey = key
-        val exe = bin("llama-server")
+        val exe = serverBin(gpu)
         if (!exe.exists()) {
             onLog("找不到 ${exe.absolutePath}")
             return
@@ -326,7 +333,7 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases） ----------------
 
-    const val VERSION = "0.8.1"
+    const val VERSION = "0.8.2"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
 

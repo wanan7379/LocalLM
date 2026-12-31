@@ -11,7 +11,14 @@ kotlin {
 }
 
 dependencies {
-    implementation(if (desktopTarget == "win") compose.desktop.windows_x64 else compose.desktop.currentOs)
+    implementation(
+        when (desktopTarget) {
+            "win" -> compose.desktop.windows_x64
+            "linux-x64" -> compose.desktop.linux_x64
+            "linux-arm64" -> compose.desktop.linux_arm64
+            else -> compose.desktop.currentOs
+        }
+    )
     implementation(compose.foundation)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
@@ -28,7 +35,14 @@ tasks.withType<JavaExec>().configureEach {
 }
 
 val fatJar by tasks.registering(Jar::class) {
-    archiveFileName.set(if (desktopTarget == "win") "LocalLM-win.jar" else "LocalLM-linux.jar")
+    archiveFileName.set(
+        when (desktopTarget) {
+            "win" -> "LocalLM-win.jar"
+            "linux-x64" -> "LocalLM-linux-x64.jar"
+            "linux-arm64" -> "LocalLM-linux-arm64.jar"
+            else -> "LocalLM-linux.jar"
+        }
+    )
     manifest { attributes["Main-Class"] = "io.locallm.desktop.MainKt" }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from(sourceSets.main.get().output)

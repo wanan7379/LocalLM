@@ -1,7 +1,7 @@
 # LocalLM
 
 在**自己设备上**跑的大模型：本地推理、OpenAI 兼容接口、给几个链接就能微调。
-Android 与 Windows 双端可用，版本号统一为 **0.8.1**。
+Android、Windows、Linux 三端可用，版本号统一为 **0.8.2**。
 
 推理内核统一用 [llama.cpp](https://github.com/ggml-org/llama.cpp)，语音转写用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)，
 所以各平台模型行为一致，差异只在壳层与加速后端。
@@ -62,9 +62,10 @@ Android 与 Windows 双端可用，版本号统一为 **0.8.1**。
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.8.1 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.8.1 | 免安装 zip / MSI，自带 JRE 17，x64 |
-| Linux / macOS | ⚠️ 部分 | 桌面端同源，替换 `bin/` 下可执行文件即可运行 |
+| Android | ✅ 0.8.2 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.8.2 | 免安装 zip / MSI，自带 JRE 17，x64 |
+| Linux | ✅ 0.8.2 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份，自带 JRE 17 |
+| macOS | ⚠️ 部分 | 桌面端同源，自备 `bin/` 下的 llama-server 即可运行，暂未出包 |
 | iOS | ⏳ 未做 | 需 Xcode 壳 + 自签；商店不接受下载模型与端上训练 |
 | 鸿蒙 NEXT | ⏳ 未做 | 需 ArkTS 重写壳；鸿蒙 4 及以下可用兼容层装 APK |
 
@@ -76,11 +77,25 @@ Android 与 Windows 双端可用，版本号统一为 **0.8.1**。
 
 | 产物 | 用法 |
 | --- | --- |
-| `LocalLM-0.8.1-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
-| `LocalLM-0.8.1-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
-| `LocalLM-0.8.1-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
+| `LocalLM-0.8.2-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
+| `LocalLM-0.8.2-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
+| `LocalLM-0.8.2-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
+| `LocalLM-0.8.2-linux-x64.deb` / `.rpm` / `.pkg.tar.zst` | Debian/Ubuntu、Fedora/RHEL/openSUSE、Arch 系，装在 `/usr/lib/locallm` |
+| `LocalLM-0.8.2-linux-arm64.deb` / `.rpm` / `.pkg.tar.zst` | 同上，适配 64 位 ARM 机器（如树莓派 4/5、ARM 服务器） |
 
 Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需先卸载（会清数据）。
+
+Linux 安装：
+
+```bash
+sudo dpkg -i LocalLM-0.8.2-linux-x64.deb          # Debian / Ubuntu
+sudo rpm -i  LocalLM-0.8.2-linux-x64.rpm          # Fedora / RHEL / openSUSE
+sudo pacman -U LocalLM-0.8.2-linux-x64.pkg.tar.zst  # Arch / Manjaro
+locallm                                            # 从终端或应用菜单启动
+```
+
+程序文件在 `/usr/lib/locallm`（只读），模型、日志与会话写在
+`$XDG_DATA_HOME/locallm`（默认 `~/.local/share/locallm`），卸载包不会删数据。
 
 ---
 
@@ -100,11 +115,22 @@ Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需�
 3. 「服务」页填端口 → 启动
 4. 「对话」「训练」页开始用
 
+### Linux
+
+1. 用上面的 `dpkg -i` / `rpm -i` / `pacman -U` 装好包，运行 `locallm`
+2. 「模型」页粘贴 gguf 地址下载，或放进 `~/.local/share/locallm/models/`
+3. 「服务」页填端口 → 启动
+4. 「对话」「训练」页开始用
+
+无需单独装 JDK（包里带 JRE 17）。x64 包额外带 Vulkan 版 `llama-server`，
+有兼容显卡时 GPU 开关可用；arm64 包只带 CPU 版。
+
 ---
 
 ## GPU 加速
 
-两端的 `llama-server` 都是 **Vulkan 版**（`-DGGML_VULKAN=ON`），GPU 开关不再是摆设：
+Android 与 Windows 包的 `llama-server` 是 **Vulkan 版**（`-DGGML_VULKAN=ON`），Linux x64 包同时带
+CPU 版与 Vulkan 版（优先用 Vulkan），arm64 包为 CPU 版；GPU 开关不再是摆设：
 
 - **探测**：启动时执行 `llama-server --list-devices`，认出 `Vulkan0` 才允许打开开关；
   Android「新增服务」、Windows「运行参数」里都会显示「已检测到 GPU 后端 / 仅 CPU」
@@ -121,6 +147,8 @@ Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需�
 ```bash
 # Windows
 bin\llama-server.exe --list-devices
+# Linux（deb/rpm/pkg 安装后）
+/usr/lib/locallm/bin/llama-server-vulkan --list-devices
 # Android（adb shell 里）
 /data/data/io.locallm.app/lib/libllamaserver.so --list-devices
 ```
@@ -137,7 +165,8 @@ Android「服务」页：
 
 - **新增服务**：选模型 → 填端口 → 可选 GPU → 「添加并启动」
 - **实例列表**：每个实例显示「简化名 · 端口 · CPU/GPU · 状态」，可单停、移除
-- **全部停止**：一键收掉所有进程
+- **全部停止 / 全部启动**：底部按钮随实例状态自动切换——有实例在跑时显示「全部停止」，一键收掉所有进程；
+  全部停下后按钮变成「全部启动」，按原来的端口与 GPU 设置把实例逐个拉起；没有任何实例时按钮置灰
 - **端口**：实例端口从 `8081` 起，与网关端口（`8080`）冲突或已被占用时自动 +1
 - **线程**：每个实例的线程数 = 设备核数 ÷ 实例数（上限 6），避免多实例同时抢满 CPU
 
@@ -370,8 +399,10 @@ cmake --build build-win --target llama-server llama-quantize -j
 ### 桌面壳
 
 ```bash
-gradle :desktop:fatJar -PdesktopTarget=win    # 或 linux
-# 产物：desktop/build/libs/LocalLM-win.jar
+gradle :desktop:fatJar -PdesktopTarget=win          # Windows
+gradle :desktop:fatJar -PdesktopTarget=linux-x64    # Linux x64
+gradle :desktop:fatJar -PdesktopTarget=linux-arm64  # Linux arm64
+# 产物：desktop/build/libs/LocalLM-{win,linux-x64,linux-arm64}.jar
 ```
 
 Windows 发行包 = `LocalLM.jar` + 内置 JRE + `bin/` + `models/` + 启动脚本。
@@ -379,11 +410,23 @@ Windows 发行包 = `LocalLM.jar` + 内置 JRE + `bin/` + `models/` + 启动脚�
 ### 打包 MSI
 
 ```bash
-python3 scripts/gen-wxs.py dist/LocalLM-0.8.1-win64.msi   # 递归生成 wxs
-wixl -o dist/LocalLM-0.8.1-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
+python3 scripts/gen-wxs.py dist/LocalLM-0.8.2-win64.msi   # 递归生成 wxs
+wixl -o dist/LocalLM-0.8.2-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
 ```
 
 Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs。
+
+### 打包 Linux（deb / rpm / pkg.tar.zst）
+
+```bash
+# 依赖：dpkg-deb、rpmbuild（rpm/rpm-build）、zstd、tar
+scripts/package-linux.sh x64     # 或 arm64；版本号可选，默认取 git 最新 tag
+# 产物：dist/LocalLM-0.8.2-linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}
+```
+
+脚本按 FHS 布局打包：程序与原生库装到 `/usr/lib/locallm`，启动器 `/usr/bin/locallm`
+以 `-Dlocallm.home=$XDG_DATA_HOME/locallm`、`-Dlocallm.bin=/usr/lib/locallm/bin` 启动 jar，
+因此安装目录只读也能正常下载模型、写日志。
 
 ### 其它 GPU 后端
 
@@ -409,7 +452,7 @@ app/                          Android 壳（Kotlin + Compose）
     ui/                       四个页面 + 主题 + Markdown 渲染
   src/main/jniLibs/arm64-v8a/ 预编译原生可执行文件（Vulkan 版 llama-server）
 desktop/                      Compose Desktop 壳（Windows/Linux/macOS）
-scripts/                      原生库构建、Windows MSYS2 构建、MSI 生成
+scripts/                      原生库构建、Windows MSYS2 构建、MSI 与 Linux 包生成
 ```
 
 本地构建环境（都已在 `.gitignore` 中，不进仓库）：
@@ -425,6 +468,9 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 生�
 - Android 仅 `arm64-v8a`，x86 模拟器无法运行
 - Vulkan 版依赖设备/驱动支持 Vulkan 1.1+；老设备会自动回退 CPU
 - Vulkan 版首次加载模型要编译 shader，冷启动比 CPU 版慢
+- Linux arm64 包只有 CPU 版；Linux x64 包默认用 Vulkan 版，无可用设备时自动回退
+- Linux 包在 Ubuntu 24.04 上构建，要求目标系统 glibc ≥ 2.39（Debian 13+ / Ubuntu 24.04+ / Fedora 40+）
+- Linux 包未在发行版矩阵上逐一实机验证，遇到启动问题看 `~/.local/share/locallm/logs/`
 - Windows 端多实例待补齐（当前单实例 + 端口/别名/GPU）
 - 统一入口网关目前只在 Android 端（Windows 端单实例，直连端口即可）
 - Android 端多实例受内存限制：同时加载多个 3B 模型会 OOM，建议 1 个大模型或 2 个小模型
@@ -436,6 +482,16 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 生�
 ---
 
 ## 更新日志
+
+### 0.8.2
+
+- 服务页底部按钮随状态切换：有实例在跑时是「全部停止」，停完自动变「全部启动」，再点按原端口/GPU 逐个拉起
+- 没有实例、没有日志可复制时相关按钮正确置灰（「全部停止/启动」「切换实例」「复制日志」「复制/清空」）
+- 新增 Linux 发行包：`deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64 各一份；x64 包内置 CPU + Vulkan 两版
+  `llama-server`，arm64 为 CPU 版，均自带 JRE 17
+- Linux 安装布局按 FHS：程序在 `/usr/lib/locallm`，模型与日志写到 `~/.local/share/locallm`，
+  安装目录只读也能正常使用（`-Dlocallm.home` / `-Dlocallm.bin` 可覆盖）
+- `scripts/package-linux.sh` 一条命令产出三种 Linux 包
 
 ### 0.8.1
 

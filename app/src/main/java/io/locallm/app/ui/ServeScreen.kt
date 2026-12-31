@@ -466,6 +466,7 @@ fun ServeScreen(vm: AppViewModel) {
                         Box {
                             OutlinedButton(
                                 onClick = { logPick = true },
+                                enabled = instances.size > 1,
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             ) {
@@ -501,6 +502,7 @@ fun ServeScreen(vm: AppViewModel) {
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { copy(logText.takeLast(6000)) },
+                            enabled = logText.isNotBlank(),
                             shape = RoundedCornerShape(10.dp),
                         ) { Text("复制日志") }
                     }
@@ -552,12 +554,15 @@ fun ServeScreen(vm: AppViewModel) {
             color = MaterialTheme.colorScheme.surface,
         ) {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val anyActive = instances.any {
+                    it.phase == ServerManager.Phase.RUNNING || it.phase == ServerManager.Phase.STARTING
+                }
                 Button(
-                    onClick = { vm.stopAllServers() },
+                    onClick = { if (anyActive) vm.stopAllServers() else vm.startAllInstances() },
                     enabled = instances.isNotEmpty(),
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
-                ) { Text("全部停止") }
+                ) { Text(if (anyActive) "全部停止" else "全部启动") }
             }
         }
     }

@@ -278,7 +278,9 @@ object ServerManager {
     }
 
     fun stopAll() {
-        runners.keys.toList().forEach { stop(it) }
+        // 以实例列表为准：即使进程表里已经没有对应 runner（例如异常退出后残留 RUNNING），
+        // 也要把状态归零，否则「全部停止」按钮不会变回「全部启动」
+        _instances.value.map { it.id }.forEach { stop(it) }
     }
 
     fun stopLegacy() = stopAll()

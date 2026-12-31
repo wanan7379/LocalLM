@@ -99,10 +99,14 @@ def main():
     section("网关接口（桌面 / Android 共用的能力）")
     gw = read("desktop/src/main/kotlin/io/locallm/desktop/DesktopGateway.kt")
     agw = read("app/src/main/java/io/locallm/app/engine/Gateway.kt")
-    for path in ("/v1/models", "/health", "/v1/audio/transcriptions"):
+    for path in ("/v1/models", "/v1/logs", "/health", "/v1/audio/transcriptions"):
         check(f"桌面网关实现 {path}", f'"{path}"' in gw or path in gw, path)
-    for path in ("/v1/models", "/health"):
+    for path in ("/v1/models", "/v1/logs", "/health"):
         check(f"Android 网关实现 {path}", path in agw, path)
+    check("桌面网关记录链路日志", "GatewayLog.add(" in gw and "source =" in gw, "DesktopGateway.kt")
+    check("Android 网关记录链路日志", "record(" in agw and "source = src" in agw, "Gateway.kt")
+    check("桌面端界面有链路日志面板", "链路日志" in read("desktop/src/main/kotlin/io/locallm/desktop/Main.kt"))
+    check("Android 界面有链路日志面板", "链路日志" in read("app/src/main/java/io/locallm/app/ui/ServeScreen.kt"))
     check("桌面网关 401 鉴权", "invalid api key" in gw)
     check("Android 网关 401 鉴权", "invalid api key" in agw)
     check("桌面网关注入思考链路", 'put("reasoning_format", "deepseek")' in gw)

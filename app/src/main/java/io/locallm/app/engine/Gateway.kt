@@ -21,10 +21,25 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
+ * 一次聚合接口访问的链路记录：谁、什么时候、用什么模型、结果如何、花了多久。
+ * 界面上直接展示，用来确认客户端到底有没有连上聚合入口、请求被路由给了哪个模型。
+ */
+data class LogEntry(
+    val time: Long,
+    val source: String,
+    val method: String,
+    val path: String,
+    val model: String,
+    val status: Int,
+    val ms: Long,
+)
+
+/**
  * 统一入口网关：把所有实例的模型聚合到同一个端口。
  *
  * - `GET  /v1/models`           合并所有运行中实例的 alias（不再是每个端口只看得到一个模型）
  * - `POST /v1/chat/completions` 按 body 里的 model 路由到对应实例，SSE 原样边收边发
+ * - `GET  /v1/logs`            最近的链路日志（需要鉴权）
  * - 其余路径透传到第一个运行中的实例
  *
  * 绑定地址与鉴权跟实例保持一致（局域网开关、API Key）。
@@ -56,6 +71,22 @@ object Gateway {
 
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
+
+    /** 链路日志：只保留最近 200 条，界面读 StateFlow 即可 */
+    private const val LOG_MAX = 200
+    private val logLock = Any()
+    private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
+    val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
+
+    private fun record(entry: LogEntry) {
+        synchronized(logLock) {
+            _logs.value = (_logs.value + entry).takeLast(LOG_MAX)
+        }
+    }
+
+    fun clearLogs() {
+        synchronized(logLock) { _logs.value = emptyList() }
+    }
 
     @Volatile
     private var socket: ServerSocket? = null
@@ -164,7 +195,21 @@ object Gateway {
                     }
                     val body = readBody(input, headers)
                     val keepAlive = !headers["connection"].equals("close", true)
-                    handle(method, target, headers, body, out)
+                    val path = target.substringBefore('?')
+                    val src = sourceOf(socket, headers)
+                    val t0 = System.nanoTime()
+                    val code = handle(method, target, headers, body, out)
+                    record(
+                        LogEntry(
+                            time = System.currentTimeMillis(),
+                            source = src,
+                            method = method,
+                            path = path,
+                            model = requestedModel(body, path),
+                            status = code,
+                            ms = (System.nanoTime() - t0) / 1_000_000,
+                        ),
+                    )
                     if (!keepAlive) return
                 }
             }
@@ -174,18 +219,26 @@ object Gateway {
         }
     }
 
+    /** 来源 IP：隧道进来时优先用转发头，否则取连接对端 */
+    private fun sourceOf(socket: Socket, headers: Map<String, String>): String =
+        headers["cf-connecting-ip"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: headers["x-forwarded-for"]?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
+            ?: headers["x-real-ip"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: socket.inetAddress?.hostAddress
+            ?: "-"
+
     private fun handle(
         method: String,
         target: String,
         headers: Map<String, String>,
         body: ByteArray,
         out: OutputStream,
-    ) {
+    ): Int {
         val path = target.substringBefore('?')
         val query = target.substringAfter('?', "")
         if (method == "OPTIONS") {
             writeEmpty(out, 204)
-            return
+            return 204
         }
         // 模型列表与健康检查永远免鉴权：客户端要能先拉列表再决定用哪个 key
         if (!isPublic(method, path) && !authorized(headers)) {
@@ -197,18 +250,56 @@ object Gateway {
                     JSONObject().put("message", "invalid api key").put("type", "invalid_request_error"),
                 ),
             )
-            return
+            return 401
         }
-        when {
-            path == "/" || path == "/v1" -> writeJson(out, 200, info())
-            method == "GET" && path in setOf("/v1/models", "/models") -> writeJson(out, 200, models())
-            method == "GET" && path.startsWith("/v1/models/") ->
-                model(path.removePrefix("/v1/models/"))?.let { writeJson(out, 200, it) }
-                    ?: writeJson(out, 404, notFound())
-            method == "GET" && path in setOf("/health", "/v1/health") -> writeJson(out, 200, health())
+        return when {
+            path == "/" || path == "/v1" -> {
+                writeJson(out, 200, info())
+                200
+            }
+            method == "GET" && path in setOf("/v1/models", "/models") -> {
+                writeJson(out, 200, models())
+                200
+            }
+            method == "GET" && path.startsWith("/v1/models/") -> {
+                val one = model(path.removePrefix("/v1/models/"))
+                if (one != null) {
+                    writeJson(out, 200, one)
+                    200
+                } else {
+                    writeJson(out, 404, notFound())
+                    404
+                }
+            }
+            method == "GET" && path in setOf("/health", "/v1/health") -> {
+                writeJson(out, 200, health())
+                200
+            }
+            method == "GET" && path in setOf("/v1/logs", "/logs") -> {
+                writeJson(out, 200, logList(query))
+                200
+            }
             else -> forward(method, path, query, headers, body, out)
         }
     }
+
+    /** 链路日志查询：`?limit=50` 只取最近若干条；需要鉴权，避免局域网里被随便看 */
+    private fun logList(query: String): JSONObject {
+        val limit = queryParam(query, "limit").toIntOrNull()?.coerceIn(1, LOG_MAX) ?: 100
+        val arr = org.json.JSONArray()
+        _logs.value.takeLast(limit).forEach { e ->
+            arr.put(
+                JSONObject().put("time", e.time).put("source", e.source).put("method", e.method)
+                    .put("path", e.path).put("model", e.model).put("status", e.status).put("ms", e.ms),
+            )
+        }
+        return JSONObject().put("object", "list").put("data", arr)
+    }
+
+    private fun queryParam(query: String, name: String): String =
+        query.split('&').map { it.split('=', limit = 2) }
+            .firstOrNull { it.size == 2 && it[0] == name }
+            ?.get(1)?.trim().orEmpty()
 
     /** 把模型名映射到实例：按 alias / 文件名精确匹配，只有没写模型或写 local 才回落到第一个 */
     private fun pick(body: ByteArray, path: String): ServerManager.Instance? {
@@ -312,7 +403,7 @@ object Gateway {
         headers: Map<String, String>,
         body: ByteArray,
         out: OutputStream,
-    ) {
+    ): Int {
         val running = ServerManager.instances.value.filter { it.running }
         if (running.isEmpty()) {
             writeJson(
@@ -323,7 +414,7 @@ object Gateway {
                     JSONObject().put("message", "no model is running").put("type", "service_unavailable"),
                 ),
             )
-            return
+            return 503
         }
         val wanted = requestedModel(body, path)
         val inst = pick(body, path)
@@ -341,7 +432,7 @@ object Gateway {
                     ).put("type", "invalid_request_error").put("code", "model_not_found"),
                 ).put("data", available),
             )
-            return
+            return 404
         }
         if (wanted.isNotBlank() && !wanted.equals(inst.alias, true)) {
             AppLog.info("gateway", "模型 $wanted → ${inst.alias}:${inst.port}")
@@ -365,19 +456,20 @@ object Gateway {
         var started = false
         try {
             call.execute().use { resp ->
+                val code = resp.code
                 val head = StringBuilder()
-                head.append("HTTP/1.1 ").append(resp.code).append(' ')
+                head.append("HTTP/1.1 ").append(code).append(' ')
                     .append(resp.message.ifBlank { "OK" }).append("\r\n")
                 head.append("Content-Type: ")
                     .append(resp.header("Content-Type") ?: "application/json; charset=utf-8")
                     .append("\r\n")
-                if (resp.code == 204 || method == "HEAD") {
+                if (code == 204 || method == "HEAD") {
                     head.append("Content-Length: 0\r\n")
                     appendCommon(head)
                     head.append("\r\n")
                     out.write(head.toString().toByteArray())
                     out.flush()
-                    return
+                    return code
                 }
                 head.append("Transfer-Encoding: chunked\r\n")
                 head.append("X-Accel-Buffering: no\r\n")
@@ -401,6 +493,7 @@ object Gateway {
                 }
                 out.write(("0\r\n\r\n").toByteArray())
                 out.flush()
+                return code
             }
         } catch (e: Exception) {
             if (!started) {
@@ -414,14 +507,15 @@ object Gateway {
                         ).put("type", "upstream_error"),
                     ),
                 )
-            } else {
-                // 已经进入流式，只能补一个终止块
-                try {
-                    out.write("0\r\n\r\n".toByteArray())
-                    out.flush()
-                } catch (_: Exception) {
-                }
+                return 502
             }
+            // 已经进入流式，只能补一个终止块
+            try {
+                out.write("0\r\n\r\n".toByteArray())
+                out.flush()
+            } catch (_: Exception) {
+            }
+            return 200
         }
     }
 
@@ -476,7 +570,7 @@ object Gateway {
         .put("name", "LocalLM gateway")
         .put("version", io.locallm.app.BuildConfig.VERSION_NAME)
         .put("models", ServerManager.instances.value.count { it.running })
-        .put("endpoints", org.json.JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings")))
+        .put("endpoints", org.json.JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/logs")))
 
     private fun notFound(): JSONObject = JSONObject().put(
         "error",

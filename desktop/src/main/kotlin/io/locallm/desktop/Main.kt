@@ -458,6 +458,8 @@ fun main() = application {
                                     MultiServer.startAll()
                                     DesktopGateway.restart()
                                 },
+                                gatewayLogs = GatewayLog.latest(50),
+                                onClearLogs = { GatewayLog.clear() },
                                 appLog = serverLog,
                             )
 
@@ -786,6 +788,8 @@ private fun ColumnScope.ServePane(
     onRemove: (MultiServer.Instance) -> Unit,
     onStopAll: () -> Unit,
     onStartAll: () -> Unit,
+    gatewayLogs: List<GatewayEntry>,
+    onClearLogs: () -> Unit,
     appLog: List<String>,
 ) {
     var showModels by remember { mutableStateOf(false) }
@@ -935,6 +939,34 @@ private fun ColumnScope.ServePane(
             }
         }
         Spacer(Modifier.height(12.dp))
+        CardBox("链路日志") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (gatewayLogs.isEmpty()) {
+                        "还没有请求。客户端连上 ${DesktopGateway.baseUrl} 后会在这里逐条记录。"
+                    } else {
+                        "最近 ${gatewayLogs.size} 条 · 来源 / 模型 / 状态 / 耗时"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Dim,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = onClearLogs,
+                    enabled = gatewayLogs.isNotEmpty(),
+                    shape = RoundedCornerShape(8.dp),
+                ) { Text("清空") }
+            }
+            if (gatewayLogs.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    gatewayLogs.asReversed().forEach { e -> GatewayLogRow(e) }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         CardBox("访问控制") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -1018,6 +1050,46 @@ private fun ColumnScope.ServePane(
             )
         }
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun GatewayLogRow(e: GatewayEntry) {
+    val ok = e.status in 200..299
+    val t = remember(e.time) {
+        java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+            .withZone(java.time.ZoneId.systemDefault())
+            .format(java.time.Instant.ofEpochMilli(e.time))
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(t, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Dim)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            e.source,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = Dim,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(108.dp),
+        )
+        Text(
+            "${e.method} ${e.path}" + if (e.model.isNotBlank()) " · ${e.model}" else "",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "${e.status} · ${e.ms}ms",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = if (ok) Mint else MaterialTheme.colorScheme.error,
+        )
     }
 }
 

@@ -53,10 +53,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.locallm.app.AppViewModel
 import io.locallm.app.engine.Gateway
+import io.locallm.app.engine.LogEntry
 import io.locallm.app.engine.ServerManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ServeScreen(vm: AppViewModel) {
@@ -330,6 +334,42 @@ fun ServeScreen(vm: AppViewModel) {
 
             Spacer(Modifier.height(12.dp))
 
+            val gatewayLogs by vm.gatewayLogs.collectAsStateWithLifecycle()
+            SectionCard(
+                title = "链路日志",
+                trailing = {
+                    OutlinedButton(
+                        onClick = { vm.clearGatewayLogs() },
+                        enabled = gatewayLogs.isNotEmpty(),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    ) { Text("清空", style = MaterialTheme.typography.bodySmall) }
+                },
+            ) {
+                if (gatewayLogs.isEmpty()) {
+                    Text(
+                        "还没有请求。客户端连上聚合入口后，这里会记录来源 IP、模型、状态码与耗时。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        "最近 ${gatewayLogs.size} 条 · 来源 / 模型 / 状态 / 耗时",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        gatewayLogs.asReversed().forEach { e -> GatewayLogRow(e) }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
             SectionCard(title = "分享给别人用") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -427,6 +467,7 @@ fun ServeScreen(vm: AppViewModel) {
 
             SectionCard(title = "可用接口") {
                 Endpoint("GET", "/v1/models")
+                Endpoint("GET", "/v1/logs")
                 Endpoint("POST", "/v1/chat/completions")
                 Endpoint("POST", "/v1/completions")
                 Endpoint("POST", "/v1/embeddings")
@@ -580,6 +621,47 @@ fun ServeScreen(vm: AppViewModel) {
                 ) { Text(if (anyActive) "全部停止" else "全部启动") }
             }
         }
+    }
+}
+
+@Composable
+private fun GatewayLogRow(e: LogEntry) {
+    val ok = e.status in 200..299
+    val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            fmt.format(Date(e.time)),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            e.source,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(96.dp),
+        )
+        Text(
+            "${e.method} ${e.path}" + if (e.model.isNotBlank()) " · ${e.model}" else "",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "${e.status} · ${e.ms}ms",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        )
     }
 }
 

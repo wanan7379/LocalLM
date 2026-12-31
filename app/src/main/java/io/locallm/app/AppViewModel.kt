@@ -302,6 +302,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- 统一入口网关 ----------------
 
     val gateway = Gateway.status
+    /** 聚合接口链路日志：谁在什么时候用了哪个模型、状态码与耗时 */
+    val gatewayLogs = Gateway.logs
+
+    fun clearGatewayLogs() = Gateway.clearLogs()
 
     fun setGateway(enabled: Boolean) {
         Gateway.setEnabled(enabled)

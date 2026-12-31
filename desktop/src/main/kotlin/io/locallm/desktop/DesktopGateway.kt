@@ -19,6 +19,48 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 
+/** 一次聚合接口访问的链路记录：谁、什么时候、用什么模型、结果如何、花了多久 */
+data class GatewayEntry(
+    val time: Long,
+    val source: String,
+    val method: String,
+    val path: String,
+    val model: String,
+    val status: Int,
+    val ms: Long,
+)
+
+/** 链路日志环形缓冲：网关线程写、界面线程读，写入后 version 变化驱动界面刷新 */
+object GatewayLog {
+
+    private const val MAX = 200
+    private val items = java.util.Collections.synchronizedList(ArrayList<GatewayEntry>())
+
+    /** 每写一条 +1，界面读一下就能跟着刷新 */
+    var version by mutableStateOf(0)
+
+    fun add(entry: GatewayEntry) {
+        synchronized(items) {
+            items.add(entry)
+            while (items.size > MAX) items.removeAt(0)
+        }
+        version++
+    }
+
+    /** 界面用：先读 version 建立订阅，再取快照 */
+    fun latest(limit: Int = 40): List<GatewayEntry> {
+        version
+        return synchronized(items) { items.takeLast(limit.coerceIn(1, MAX)) }
+    }
+
+    fun all(): List<GatewayEntry> = synchronized(items) { items.toList() }
+
+    fun clear() {
+        synchronized(items) { items.clear() }
+        version++
+    }
+}
+
 /** 桌面端统一入口：聚合所有实例的模型，按 model 路由，SSE 透传 */
 object DesktopGateway {
 
@@ -96,7 +138,21 @@ object DesktopGateway {
                     val headers = readHeaders(input)
                     val body = readBody(input, headers)
                     val keepAlive = !headers["connection"].equals("close", true)
-                    handle(method, target, headers, body, out)
+                    val path = target.substringBefore('?')
+                    val src = sourceOf(socket, headers)
+                    val t0 = System.nanoTime()
+                    val status = handle(method, target, headers, body, out)
+                    GatewayLog.add(
+                        GatewayEntry(
+                            time = System.currentTimeMillis(),
+                            source = src,
+                            method = method,
+                            path = path,
+                            model = requestedModel(body, path),
+                            status = status,
+                            ms = (System.nanoTime() - t0) / 1_000_000,
+                        ),
+                    )
                     if (!keepAlive) return
                 }
             }
@@ -105,31 +161,65 @@ object DesktopGateway {
         }
     }
 
+    /** 来源 IP：隧道进来时优先用转发头，否则取连接对端 */
+    private fun sourceOf(socket: Socket, headers: Map<String, String>): String =
+        headers["cf-connecting-ip"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: headers["x-forwarded-for"]?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
+            ?: headers["x-real-ip"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: socket.inetAddress?.hostAddress
+            ?: "-"
+
     private fun handle(
         method: String,
         target: String,
         headers: Map<String, String>,
         body: ByteArray,
         out: OutputStream,
-    ) {
+    ): Int {
         val path = target.substringBefore('?')
         val query = target.substringAfter('?', "")
         if (method == "OPTIONS") {
             writeEmpty(out, 204)
-            return
+            return 204
         }
         if (!isPublic(method, path) && !authorized(headers)) {
             writeJson(out, 401, err("invalid api key", "invalid_request_error"))
-            return
+            return 401
         }
-        when {
-            path == "/" || path == "/v1" -> writeJson(out, 200, info())
-            method == "GET" && path in setOf("/v1/models", "/models") -> writeJson(out, 200, models())
-            method == "GET" && path in setOf("/health", "/v1/health") -> writeJson(out, 200, health())
+        return when {
+            path == "/" || path == "/v1" -> {
+                writeJson(out, 200, info())
+                200
+            }
+            method == "GET" && path in setOf("/v1/models", "/models") -> {
+                writeJson(out, 200, models())
+                200
+            }
+            method == "GET" && path in setOf("/health", "/v1/health") -> {
+                writeJson(out, 200, health())
+                200
+            }
+            method == "GET" && path in setOf("/v1/logs", "/logs") -> {
+                writeJson(out, 200, logs(query))
+                200
+            }
             method == "POST" && path in setOf("/v1/audio/transcriptions", "/audio/transcriptions") ->
                 transcribe(headers, query, body, out)
             else -> forward(method, path, query, headers, body, out)
         }
+    }
+
+    /** 链路日志查询：`?limit=50` 只取最近若干条；需要鉴权，避免局域网里被随便看 */
+    private fun logs(query: String): JSONObject {
+        val limit = queryParam(query, "limit").toIntOrNull()?.coerceIn(1, 200) ?: 100
+        val arr = JSONArray()
+        GatewayLog.all().takeLast(limit).forEach { e ->
+            arr.put(
+                JSONObject().put("time", e.time).put("source", e.source).put("method", e.method)
+                    .put("path", e.path).put("model", e.model).put("status", e.status).put("ms", e.ms),
+            )
+        }
+        return JSONObject().put("object", "list").put("data", arr)
     }
 
     private fun forward(
@@ -139,11 +229,11 @@ object DesktopGateway {
         headers: Map<String, String>,
         body: ByteArray,
         out: OutputStream,
-    ) {
+    ): Int {
         val list = MultiServer.running()
         if (list.isEmpty()) {
             writeJson(out, 503, err("no model is running", "service_unavailable"))
-            return
+            return 503
         }
         val wanted = requestedModel(body, path)
         val inst = if (wanted.isBlank() || wanted in setOf("local", "auto", "default")) list.first()
@@ -157,7 +247,7 @@ object DesktopGateway {
                     code = "model_not_found",
                 ),
             )
-            return
+            return 404
         }
         var payload = rewriteModel(body, path, inst.alias)
         payload = withThinking(payload, path)
@@ -178,14 +268,16 @@ object DesktopGateway {
         var started = false
         try {
             Engine.http.newCall(builder.build()).execute().use { resp ->
+                val code = resp.code
                 val head = StringBuilder()
-                head.append("HTTP/1.1 ").append(resp.code).append(' ')
+                head.append("HTTP/1.1 ").append(code).append(' ')
                     .append(resp.message.ifBlank { "OK" }).append("\r\n")
                 head.append("Content-Type: ")
                     .append(resp.header("Content-Type") ?: "application/json; charset=utf-8").append("\r\n")
-                if (resp.code == 204 || method == "HEAD") {
+                if (code == 204 || method == "HEAD") {
                     head.append("Content-Length: 0\r\n"); common(head); head.append("\r\n")
-                    out.write(head.toString().toByteArray()); out.flush(); return
+                    out.write(head.toString().toByteArray()); out.flush()
+                    return code
                 }
                 head.append("Transfer-Encoding: chunked\r\nX-Accel-Buffering: no\r\n")
                 common(head); head.append("\r\n")
@@ -201,10 +293,15 @@ object DesktopGateway {
                     }
                 }
                 out.write("0\r\n\r\n".toByteArray()); out.flush()
+                return code
             }
         } catch (e: Exception) {
-            if (!started) writeJson(out, 502, err(e.message ?: "upstream error", "upstream_error"))
-            else runCatching { out.write("0\r\n\r\n".toByteArray()); out.flush() }
+            if (!started) {
+                writeJson(out, 502, err(e.message ?: "upstream error", "upstream_error"))
+                return 502
+            }
+            runCatching { out.write("0\r\n\r\n".toByteArray()); out.flush() }
+            return 200
         }
     }
 
@@ -217,17 +314,17 @@ object DesktopGateway {
         query: String,
         body: ByteArray,
         out: OutputStream,
-    ) {
+    ): Int {
         if (body.isEmpty()) {
             writeJson(out, 400, err("empty audio body", "invalid_request_error"))
-            return
+            return 400
         }
         if (Engine.whisperModels().isEmpty()) {
             writeJson(
                 out, 503,
                 err("没有 whisper 模型：把 ggml-*.bin 放到 ${Engine.modelsDir}", "service_unavailable"),
             )
-            return
+            return 503
         }
         val type = headers["content-type"].orEmpty()
         val parts = if (type.startsWith("multipart/form-data", ignoreCase = true)) {
@@ -252,9 +349,11 @@ object DesktopGateway {
             else writeJson(out, 200, JSONObject().put("text", text))
         } catch (e: Exception) {
             writeJson(out, 500, err(e.message ?: "transcription failed", "server_error"))
+            return 500
         } finally {
             runCatching { tmp.delete() }
         }
+        return 200
     }
 
     private class Part(val filename: String?, val data: ByteArray)
@@ -366,7 +465,7 @@ object DesktopGateway {
         .put("name", "LocalLM gateway")
         .put("version", Engine.VERSION)
         .put("models", MultiServer.running().size)
-        .put("endpoints", JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/audio/transcriptions")))
+        .put("endpoints", JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/audio/transcriptions", "/v1/logs")))
 
     private fun isPublic(method: String, path: String): Boolean {
         if (method != "GET" && method != "HEAD") return false

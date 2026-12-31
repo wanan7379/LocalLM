@@ -274,6 +274,35 @@ def main():
               "authorization" in (opt["headers"].get("Access-Control-Allow-Headers") or "").lower(),
               str(opt["headers"]))
 
+        print("== 链路日志")
+        auth = {"Authorization": f"Bearer {KEY}"}
+        lg = req(port, "GET", "/v1/logs", headers=auth)
+        rows = (lg.get("json") or {}).get("data") or []
+        check("/v1/logs 返回记录", lg["status"] == 200 and len(rows) > 0, lg["text"][:300])
+        chats = [r for r in rows if r.get("path") == "/v1/chat/completions"]
+        check("记录了对话请求", len(chats) >= 3, str(len(chats)))
+        alpha = [r for r in chats if r.get("model") == "alpha" and r.get("status") == 200]
+        check("日志带模型名与状态", len(alpha) >= 1, json.dumps(chats[-1:], ensure_ascii=False)[:300])
+        if alpha:
+            r0 = alpha[-1]
+            check("日志带来源 IP", r0.get("source") == "127.0.0.1", str(r0.get("source")))
+            check("日志带耗时（毫秒整数）",
+                  isinstance(r0.get("ms"), int) and r0.get("ms") >= 0, str(r0.get("ms")))
+            check("日志带请求方法与时间戳",
+                  r0.get("method") == "POST" and isinstance(r0.get("time"), int), json.dumps(r0))
+        check("401 也进日志", any(r.get("status") == 401 for r in rows),
+              str([r.get("status") for r in rows]))
+        check("未知模型 404 进日志",
+              any(r.get("status") == 404 and r.get("model") == "不存在" for r in rows),
+              json.dumps([r for r in rows if r.get("status") == 404], ensure_ascii=False)[:300])
+        check("OPTIONS 进日志", any(r.get("method") == "OPTIONS" and r.get("status") == 204 for r in rows),
+              str([r.get("method") for r in rows]))
+        check("/v1/logs 需要鉴权", req(port, "GET", "/v1/logs")["status"] == 401)
+        one = req(port, "GET", "/v1/logs?limit=1", headers=auth)
+        check("?limit 只取最近一条",
+              len((one.get("json") or {}).get("data") or []) == 1,
+              json.dumps(one.get("json"), ensure_ascii=False)[:200])
+
         print("== 语音转写")
         audio = b"RIFF" + b"\x00" * 200 + b"WAVEfmt "
         body, ctype = multipart({"language": "zh", "response_format": "json"}, {"file": ("a.wav", audio)})

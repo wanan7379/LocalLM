@@ -1,7 +1,7 @@
 # LocalLM
 
 在**自己设备上**跑的大模型：本地推理、OpenAI 兼容接口、给几个链接就能微调。
-Android 与 Windows 双端可用，版本号统一为 **0.8.0**。
+Android 与 Windows 双端可用，版本号统一为 **0.8.1**。
 
 推理内核统一用 [llama.cpp](https://github.com/ggml-org/llama.cpp)，语音转写用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)，
 所以各平台模型行为一致，差异只在壳层与加速后端。
@@ -14,6 +14,7 @@ Android 与 Windows 双端可用，版本号统一为 **0.8.0**。
 - [平台支持](#平台支持)
 - [下载与安装](#下载与安装)
 - [快速开始](#快速开始)
+- [GPU 加速](#gpu-加速)
 - [本地服务](#本地服务)
   - [多实例与自定义端口](#多实例与自定义端口)
   - [统一入口（多模型聚合）](#统一入口多模型聚合)
@@ -27,6 +28,7 @@ Android 与 Windows 双端可用，版本号统一为 **0.8.0**。
 - [构建](#构建)
 - [目录结构](#目录结构)
 - [已知限制](#已知限制)
+- [更新日志](#更新日志)
 - [License](#license)
 
 ---
@@ -38,20 +40,21 @@ Android 与 Windows 双端可用，版本号统一为 **0.8.0**。
 | 本地推理 | GGUF 完全跑在设备上，零网络依赖，SSE 流式输出 |
 | OpenAI 兼容 | `/v1/chat/completions`、`/completions`、`/models`、`/embeddings`、`/audio/transcriptions` |
 | 多实例 | 每个模型一个进程，端口独立、GPU 开关独立，可同时对外提供多个模型 |
-| 统一入口 | 网关端口（默认 `8080`）聚合所有实例：`/v1/models` 一次列出全部模型，按 `model` 名自动路由 |
+| 统一入口 | 网关端口（默认 `8080`）聚合所有实例：`/v1/models` 一次列出全部模型，按 `model` 名自动路由；对话页的下拉直接显示聚合结果 |
 | 线程分摊 | 总核数按实例数平分，多个实例同时跑不会互相抢线程 |
-| 自动更新 | Android 从 GitHub Releases 检查、下载并覆盖安装；Windows 检查后下载安装包 |
-| 自定义端口 | 新增实例时指定；冲突自动 +1 |
+| 自定义端口 | 实例从 `8081` 起，冲突或与网关撞端口时自动 +1 |
 | 模型名简化 | `--alias` 传给 llama-server，`/v1/models` 不再返回绝对路径 |
-| GPU 开关 | 实例级 `-ngl 99`，启动时用 `--list-devices` 探测后端是否可用 |
-| 局域网共享 | 绑定 `0.0.0.0` + `--api-key`，同网段设备直接调用 |
-| 服务保活 | Android：前台服务 + CPU 唤醒锁；桌面：进程常驻 |
-| URL 训练 | 链接 → 抓正文 → 生成问答语料 → 全参微调 → 自动切换新模型 |
-| 多模态 | 图片（SmolVLM）、视频（本地抽 4 帧）、语音（Voxtral） |
-| 语音转写 | 内置 whisper-cli，配 75–466 MB 小模型即可离线转写 |
+| GPU 加速 | 两端发行包内置 **Vulkan** 后端，自动探测设备，启动失败自动回退 CPU |
+| 局域网共享 | 只有网关绑 `0.0.0.0` 并校验 API Key，实例始终留在本机回环 |
+| 服务保活 | Android：前台服务 + CPU 唤醒锁（服务存续期间持有）；通知栏显示在跑几个模型 |
+| 日志 | 每个实例独立日志（可切换查看/复制）+ 应用运行/报错日志（落盘 `logs/app.log`） |
+| 自动更新 | 两端都从 GitHub Releases 检查版本、下载并安装 |
+| URL 训练 | 链接 → 抓正文 → 生成问答语料 → 全参微调 → 自动切换新模型；训练基座可单独选 |
+| 多模态 | 图片（最多 9 张，SmolVLM）、视频（本地抽 4 帧）、语音（Voxtral） |
+| 语音转写 | 内置 whisper-cli，配 75–466 MB 小模型即可离线转写；stdout/stderr 分离，不会把 whisper 日志混进正文 |
 | 会话管理 | 多会话新建/切换/清空/删除，本地持久化 |
 | 推理过程 | R1 类模型思考内容折叠展示，流式中也能展开、可滚动 |
-| Markdown | 代码块（语言标签/横滚/复制）、行内代码、粗斜体、列表、引用、表格 |
+| Markdown | 代码块（语言标签/横滚/复制）、行内代码、粗体/斜体/删除线、有序与无序列表、任务列表、引用、真实列布局表格、分隔线、链接 |
 
 ---
 
@@ -59,14 +62,11 @@ Android 与 Windows 双端可用，版本号统一为 **0.8.0**。
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.8.0 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.8.0 | 免安装 zip / MSI，自带 JRE 17，x64 |
+| Android | ✅ 0.8.1 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.8.1 | 免安装 zip / MSI，自带 JRE 17，x64 |
 | Linux / macOS | ⚠️ 部分 | 桌面端同源，替换 `bin/` 下可执行文件即可运行 |
 | iOS | ⏳ 未做 | 需 Xcode 壳 + 自签；商店不接受下载模型与端上训练 |
 | 鸿蒙 NEXT | ⏳ 未做 | 需 ArkTS 重写壳；鸿蒙 4 及以下可用兼容层装 APK |
-
-GPU：llama.cpp 支持 CUDA / Vulkan / Metal。发行包内是 **CPU（AVX2）** 版；
-GPU 开关与探测已就位，替换成 Vulkan/CUDA 版二进制即生效，详见[构建](#构建)。
 
 ---
 
@@ -76,9 +76,9 @@ GPU 开关与探测已就位，替换成 Vulkan/CUDA 版二进制即生效，详
 
 | 产物 | 用法 |
 | --- | --- |
-| `LocalLM-0.8.0-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
-| `LocalLM-0.8.0-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
-| `LocalLM-0.8.0-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
+| `LocalLM-0.8.1-arm64-debug.apk` | `adb install -r`，或手机点击安装（允许未知来源） |
+| `LocalLM-0.8.1-win64.zip` | 解压，双击「启动 LocalLM.bat」 |
+| `LocalLM-0.8.1-win64.msi` | 安装到 `Program Files\LocalLM`，创建桌面/开始菜单快捷方式 |
 
 Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需先卸载（会清数据）。
 
@@ -102,6 +102,33 @@ Android 自 0.3.0 起签名固定，可直接覆盖升级；0.2.0 及更早需�
 
 ---
 
+## GPU 加速
+
+两端的 `llama-server` 都是 **Vulkan 版**（`-DGGML_VULKAN=ON`），GPU 开关不再是摆设：
+
+- **探测**：启动时执行 `llama-server --list-devices`，认出 `Vulkan0` 才允许打开开关；
+  Android「新增服务」、Windows「运行参数」里都会显示「已检测到 GPU 后端 / 仅 CPU」
+- **默认开启**：检测到 Vulkan 设备的机器，GPU 开关自动打开（`-ngl 99`，整模上卡）
+- **自动回退**：驱动太老、显存不足导致进程起不来时，会以 `-ngl 0` 再启动一次，
+  实例状态显示「GPU 初始化失败，回退 CPU 重试」，不会反复重启
+- **覆盖范围**：NVIDIA / AMD / Intel 核显独显、Adreno / Mali 手机 GPU 都走 Vulkan，
+  不需要装 CUDA Toolkit
+- **代价**：Vulkan 版首次加载模型会现场编译 shader（内置 shaderc），比 CPU 版慢几秒到几十秒；
+  之后就是正常的 GPU 推理速度
+
+手动确认后端：
+
+```bash
+# Windows
+bin\llama-server.exe --list-devices
+# Android（adb shell 里）
+/data/data/io.locallm.app/lib/libllamaserver.so --list-devices
+```
+
+想要 CUDA / Metal 版本可以自行编译，CMake 参数见[构建](#构建)。
+
+---
+
 ## 本地服务
 
 ### 多实例与自定义端口
@@ -120,14 +147,17 @@ Windows 端当前为单实例 + 自定义端口 + 简化模型名 + GPU 开关�
 
 ### 统一入口（多模型聚合）
 
-以前每个 `llama-server` 只认识自己的模型，所以连哪个端口就只能看到一个模型。
-0.8.0 在 App 内加了一个轻量网关（默认 `8080`），对外只暴露一个入口：
+每个 `llama-server` 只认识自己的模型，所以以前连哪个端口就只能看到一个模型。
+0.8.0 起 App 内多了一层轻量网关（默认 `8080`），对外只暴露一个入口：
 
 - 有实例启动时网关自动开启，「服务」页可以改端口、关闭、复制 Base URL
 - `GET /v1/models` 合并所有运行中实例的简化名
 - `POST /v1/chat/completions` 读取请求体里的 `model`，转发到对应实例；SSE 边收边发，不缓冲
 - 未知的 `model`（例如 `local`）回落到第一个运行中的实例
-- 鉴权、局域网开关与实例一致：开 `0.0.0.0` 后同网段可用，带 `Authorization: Bearer <key>`
+- 对话页顶部的模型下拉直接展示 `/v1/models` 的返回（多实例就是多行），选中即为请求里的 `model`
+- **`GET /v1/models` 与 `/health` 永远免鉴权**，客户端可以先拉列表再决定带哪个 Key
+- 局域网与鉴权只作用在网关上：开启后网关绑 `0.0.0.0` 并校验 `Authorization: Bearer <key>`，
+  实例进程始终只监听 `127.0.0.1`（这也是实例的 `/v1/models` 不需要 Key 的原因）
 
 ```bash
 curl http://127.0.0.1:8080/v1/models
@@ -159,10 +189,10 @@ curl http://127.0.0.1:8080/v1/models
 
 Android「服务 → 分享给别人用」：
 
-1. 打开「允许局域网访问」（服务从 `127.0.0.1` 改绑 `0.0.0.0`）
-2. 「生成密钥」—— `SecureRandom` 生成 `sk-` 前缀 24 字节串，作为 `--api-key` 传给 llama-server
-3. **重启实例**让主机/密钥变更生效
-4. 页面会显示 `http://<内网IP>:<端口>/v1`，连同 Key 一起发给对方
+1. 打开「允许局域网访问」（只有网关改绑 `0.0.0.0`，实例仍然只听 `127.0.0.1`）
+2. 「生成密钥」—— `SecureRandom` 生成 `sk-` 前缀 24 字节串，鉴权由网关完成
+3. 页面会显示 `http://<内网IP>:8080/v1`，连同 Key 一起发给对方
+4. `/v1/models`、`/health` 不校验 Key，其它接口（对话/补全/嵌入/转写）都要带 `Authorization: Bearer <key>`
 
 对方这样调：
 
@@ -183,7 +213,7 @@ curl http://192.168.1.23:8080/v1/chat/completions \
   -d '{"model":"local","messages":[{"role":"user","content":"你好"}]}'
 ```
 
-不带或带错 Key 返回 401。App 自己的对话与转写请求会自动带同一个 Bearer 头，不会把自己锁在外面。
+对话接口不带或带错 Key 返回 401；模型列表随时可以裸取。App 自己的对话与转写请求会自动带同一个 Bearer 头，不会把自己锁在外面。
 
 ### 跨公网
 
@@ -219,6 +249,7 @@ curl http://192.168.1.23:8080/v1/chat/completions \
 
 - 8 GB 内存手机：Qwen2.5-0.5B / Qwen3-0.6B 的 Q4
 - 12 GB 以上：Llama-3.2-3B / Qwen2.5-3B 的 Q4，加载慢但可用
+- 有 Vulkan GPU 的机器优先开 GPU 开关：3B 级模型 CPU 只有 3–5 token/s，GPU 常能到 15–30 token/s
 - 视觉问答：SmolVLM-256M 最快，2.2B 效果更好
 - 语音：优先 whisper 小模型做转写；要“听懂并回答”才需要 Voxtral
 
@@ -236,10 +267,12 @@ whisper 模型下载完成后只会刷新语音转写区，**不会**被设为�
 
 | 输入 | 实现 |
 | --- | --- |
-| 图片 | 最多 4 张，896px/JPEG85 转 base64，`image_url` 格式 |
-| 视频 | `MediaMetadataRetriever` 抽 4 帧（10%/35%/60%/85%），作为 4 张图发送；不需要 ffmpeg |
-| 语音 | 录音 16 kHz 单声道 → WAV；`MediaCodec` 解码本地音频文件；`input_audio` 发送 |
-| 转写 | 录音结束自动调 `/v1/audio/transcriptions` 或本地 whisper-cli，结果填进输入框 |
+| 图片 | 最多 9 张，896px/JPEG85 转 base64，`image_url` 格式 |
+| 视频 | 本地用 MediaMetadataRetriever 抽 4 帧，按图片发给视觉模型 |
+| 语音 | 优先 whisper 转写（转写完成只保留文本，不再重复上传 wav）；或把 wav 以 `input_audio` 发给 Voxtral |
+
+选中的模型不能看图时，发图片会自动切到正在运行的视觉实例（带 `mmproj` 的模型）；
+没有视觉实例会直接提示去「服务」页新建，而不是甩一个 HTTP 400 出来。
 
 附件可混合（图片 + 视频 + 语音同时发），随消息持久化到会话。
 
@@ -248,6 +281,9 @@ whisper 模型下载完成后只会刷新语音转写区，**不会**被设为�
 ## 端上训练
 
 流程：链接 → 抓正文 → 按 600 字切块生成「问/答」语料 → `llama-finetune` 全参微调 → 产出新 gguf → 自动切换。
+
+「训练 → 训练参数 → 基座」可以单独挑一个模型当基座（默认是当前对话模型），
+不必先把对话模型换成那个小模型；`mmproj-*`、whisper 的 `.bin` 不会出现在基座候选里。
 
 约束：
 
@@ -288,8 +324,12 @@ gradle :app:assembleDebug
 安装后从 `nativeLibraryDir` 以子进程执行（Android 上跑 CLI 的合法路径）。
 
 ```bash
-ANDROID_NDK=/path/to/ndk ./scripts/build-android.sh arm64-v8a
+apt-get install -y glslc libvulkan-dev          # Vulkan 版需要宿主机 glslc + vulkan.hpp
+GPU=vulkan ANDROID_NDK=/path/to/ndk ./scripts/build-android.sh arm64-v8a
 ```
+
+NDK sysroot 自带 `vulkan.h` 但没有 `vulkan.hpp`，Vulkan 版需要把宿主机的
+`/usr/include/vulkan/*.hpp` 放进 `-I` 覆盖目录（本仓库构建时放在 `.toolchain/vk-hpp`）。
 
 ### Windows（MSYS2，推荐）
 
@@ -297,18 +337,19 @@ MSYS2 MINGW64 终端：
 
 ```bash
 pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake \
-                  mingw-w64-x86_64-ninja git zip
-./scripts/build-windows-msys2.sh
+                  mingw-w64-x86_64-ninja git zip \
+                  mingw-w64-x86_64-vulkan-headers mingw-w64-x86_64-vulkan-loader
+GPU=vulkan ./scripts/build-windows-msys2.sh
 # 产物：dist/win64/{llama-server.exe, llama-quantize.exe, whisper-cli.exe}
 ```
 
 脚本把源码与构建目录放在 `.vendor/`（已 gitignore），并自动打上 mingw 缺少
-`THREAD_POWER_THROTTLING_STATE` 的补丁。
+`THREAD_POWER_THROTTLING_STATE` 的补丁。Vulkan 版请把 `vulkan-1.dll` 一起放进 `bin/`。
 
 ### Windows（Linux 交叉编译）
 
 ```bash
-apt-get install -y mingw-w64 cmake ninja-build
+apt-get install -y mingw-w64 cmake ninja-build glslc
 cmake -B build-win -G Ninja \
   -DCMAKE_SYSTEM_NAME=Windows \
   -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
@@ -316,12 +357,15 @@ cmake -B build-win -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
   -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF \
   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
-  -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++"
+  -DGGML_VULKAN=ON \
+  -DVulkan_INCLUDE_DIR=/path/to/mingw64/include \
+  -DVulkan_LIBRARY=/path/to/mingw64/lib/libvulkan-1.dll.a \
+  -DVulkan_GLSLC_EXECUTABLE=/usr/bin/glslc
 cmake --build build-win --target llama-server llama-quantize -j
 ```
 
 `ggml/src/ggml-cpu/ggml-cpu.c` 里的 `#if _WIN32_WINNT >= 0x0602` 需改成
-`#if _WIN32_WINNT >= 0x0602 && !defined(__MINGW32__)`（MSYS2 脚本会自动处理）。
+`#if _WIN32_WINNT >= 0x0602 && !defined(__MINGW32__)`（脚本会自动处理）。
 
 ### 桌面壳
 
@@ -335,21 +379,19 @@ Windows 发行包 = `LocalLM.jar` + 内置 JRE + `bin/` + `models/` + 启动脚�
 ### 打包 MSI
 
 ```bash
-python3 scripts/gen-wxs.py dist/LocalLM-0.8.0-win64.msi   # 递归生成 wxs
-wixl -o dist/LocalLM-0.8.0-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
+python3 scripts/gen-wxs.py dist/LocalLM-0.8.1-win64.msi   # 递归生成 wxs
+wixl -o dist/LocalLM-0.8.1-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
 ```
 
 Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs。
 
-### 开启 GPU 加速
+### 其它 GPU 后端
 
 | 后端 | CMake 参数 | 备注 |
 | --- | --- | --- |
-| Vulkan | `-DGGML_VULKAN=ON` | 需 `glslc` 与 Vulkan 头；跨平台通用 |
-| CUDA | `-DGGML_CUDA=ON` | 需 CUDA Toolkit，建议本机编译 |
+| Vulkan | `-DGGML_VULKAN=ON` | 发行包默认；NVIDIA/AMD/Intel/Adreno/Mali 通用 |
+| CUDA | `-DGGML_CUDA=ON` | 需 CUDA Toolkit，建议在目标机上编译 |
 | Metal | `-DGGML_METAL=ON` | macOS / iOS |
-
-编好后替换 `bin\llama-server.exe`（Android 替换 `libllamaserver.so`），App 里的 GPU 开关会自动变可用。
 
 ---
 
@@ -358,13 +400,14 @@ Windows 上也可用 WiX Toolset v3 的 `candle` + `light` 处理同一份 wxs�
 ```
 app/                          Android 壳（Kotlin + Compose）
   src/main/java/io/locallm/app/
-    engine/                   多实例服务管理、HTTP 客户端、模型与 whisper
+    engine/                   多实例服务管理、统一入口网关、HTTP 客户端、模型与 whisper
+    update/                   GitHub Releases 自动更新
     chat/                     会话持久化
     crawl/                    链接抓取与清洗
     media/                    录音、音频解码、视频抽帧
     train/                    端上微调流水线
     ui/                       四个页面 + 主题 + Markdown 渲染
-  src/main/jniLibs/arm64-v8a/ 预编译原生可执行文件
+  src/main/jniLibs/arm64-v8a/ 预编译原生可执行文件（Vulkan 版 llama-server）
 desktop/                      Compose Desktop 壳（Windows/Linux/macOS）
 scripts/                      原生库构建、Windows MSYS2 构建、MSI 生成
 ```
@@ -372,7 +415,7 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 生�
 本地构建环境（都已在 `.gitignore` 中，不进仓库）：
 
 - `.vendor/`：llama.cpp / whisper.cpp 源码与构建目录
-- `.toolchain/`：SDK 等下载缓存
+- `.toolchain/`：SDK、NDK、Vulkan 头文件等下载缓存
 - `keystore/`、`keystore.properties`：Android 签名（**务必不要提交**）
 
 ---
@@ -380,7 +423,8 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 生�
 ## 已知限制
 
 - Android 仅 `arm64-v8a`，x86 模拟器无法运行
-- 两端发行包为 CPU 后端，GPU 需自行替换二进制
+- Vulkan 版依赖设备/驱动支持 Vulkan 1.1+；老设备会自动回退 CPU
+- Vulkan 版首次加载模型要编译 shader，冷启动比 CPU 版慢
 - Windows 端多实例待补齐（当前单实例 + 端口/别名/GPU）
 - 统一入口网关目前只在 Android 端（Windows 端单实例，直连端口即可）
 - Android 端多实例受内存限制：同时加载多个 3B 模型会 OOM，建议 1 个大模型或 2 个小模型
@@ -388,6 +432,32 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 生�
 - 切换模型不会自动迁移正在进行的对话上下文
 - MSI 由 wixl 生成，`Platform` 属性被忽略（实际仍装到 `Program Files`）
 - Windows 打包件未在真机安装验证，如遇启动失败请看 `logs\`
+
+---
+
+## 更新日志
+
+### 0.8.1
+
+- 两端 `llama-server` 换成 Vulkan 版，GPU 开关真正生效（自动探测 + 启动失败回退 CPU）；
+  Windows 包同时带上 `vulkan-1.dll` 与 mingw 运行库
+- whisper 模型下载后不再改写当前模型，`mmproj-*` 不再混进模型列表（两端一致）
+- 对话走统一入口：模型下拉直接显示 `/v1/models` 的聚合结果，选中即用于路由
+- `/v1/models`、`/health` 免 API Key（网关与实例都适用）；实例只监听回环，鉴权集中在网关
+- 语音转写分离 stdout/stderr 并过滤 whisper/ggml/miniaudio 日志，不再混入正文
+- 图片：上限 4 → 9 张；发给纯文本模型时自动改用视觉实例，避免 400 报错
+- 训练页新增基座下拉，可直接选任意本地 gguf
+- 服务页：每个实例独立日志可切换查看/复制，新增运行与报错日志（落盘 `logs/app.log`）
+- Markdown 增强：任务列表、删除线、分隔线、真实列布局表格、多行引用、更细的标题层级
+- Windows 端同步：模型列表过滤 `mmproj-*`、训练基座下拉、whisper 日志过滤、运行/报错日志
+
+### 0.8.0
+
+- 新增统一入口网关：`/v1/models` 聚合多实例，按模型名路由
+- 线程按实例数分摊、前台服务通知与唤醒锁增强
+- 新增 GitHub Releases 自动更新（Android 覆盖安装 / Windows 下载安装包）
+
+---
 
 ## License
 

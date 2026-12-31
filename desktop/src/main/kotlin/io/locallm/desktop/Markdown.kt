@@ -5,9 +5,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,12 +27,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,17 +41,22 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
 /**
- * 轻量 Markdown 渲染：代码块、标题、列表、引用、加粗/斜体/行内代码、表格（等宽对齐）。
- * 不引第三方库，避免依赖与版本冲突。
+ * 轻量 Markdown 渲染（Windows/Linux/macOS 桌面端）：代码块、标题、列表（含任务列表）、引用、加粗/斜体/删除线/行内代码、
+ * 表格（真实列布局）、分隔线、链接。不引第三方库，避免依赖与版本冲突。
  */
 private sealed interface Block {
     data class Code(val lang: String, val code: String) : Block
     data class Heading(val level: Int, val text: String) : Block
-    data class Bullet(val indent: Int, val text: String) : Block
+    data class Bullet(val indent: Int, val marker: String?, val text: String, val task: Boolean?) : Block
     data class Quote(val text: String) : Block
     data class Para(val text: String) : Block
-    data class Table(val lines: List<String>) : Block
+    data class Table(val rows: List<List<String>>) : Block
+    object Rule : Block
 }
+
+private val HR = Regex("^([-*_])(\\s*\\1){2,}$")
+private val TASK = Regex("^[-*+]\\s+\\[([ xX])]\\s+(.*)$")
+private val NUMBERED = Regex("^\\d+[.)]\\s+.*")
 
 private fun parse(md: String): List<Block> {
     val out = ArrayList<Block>()
@@ -82,9 +89,16 @@ private fun parse(md: String): List<Block> {
             continue
         }
 
+        val indent = (line.length - trimmed.length) / 2
         when {
             trimmed.isEmpty() -> {
                 flushPara()
+                i++
+            }
+
+            HR.matches(trimmed) -> {
+                flushPara()
+                out.add(Block.Rule)
                 i++
             }
 
@@ -95,33 +109,49 @@ private fun parse(md: String): List<Block> {
                 i++
             }
 
+            TASK.matches(trimmed) -> {
+                flushPara()
+                val m = TASK.find(trimmed)!!
+                out.add(Block.Bullet(indent, null, m.groupValues[2].trim(), m.groupValues[1].isNotBlank()))
+                i++
+            }
+
             trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ") -> {
                 flushPara()
-                val indent = (line.length - trimmed.length) / 2
-                out.add(Block.Bullet(indent, trimmed.drop(2).trim()))
+                out.add(Block.Bullet(indent, "•", trimmed.drop(2).trim(), null))
                 i++
             }
 
-            trimmed.matches(Regex("^\\d+[.)]\\s+.*")) -> {
+            NUMBERED.matches(trimmed) -> {
                 flushPara()
                 val num = trimmed.takeWhile { it.isDigit() }
-                out.add(Block.Bullet(0, num + ". " + trimmed.drop(num.length).trimStart(' ', '.', ')')))
+                out.add(Block.Bullet(indent, "$num.", trimmed.drop(num.length).trimStart(' ', '.', ')'), null))
                 i++
             }
 
-            trimmed.startsWith("> ") -> {
+            trimmed.startsWith("> ") || trimmed == ">" -> {
                 flushPara()
-                out.add(Block.Quote(trimmed.drop(2)))
+                val sb = StringBuilder(trimmed.removePrefix(">").trim())
                 i++
+                // 连续的引用行合成一段
+                while (i < lines.size && lines[i].trimStart().startsWith(">")) {
+                    sb.append('\n').append(lines[i].trimStart().removePrefix(">").trim())
+                    i++
+                }
+                out.add(Block.Quote(sb.toString()))
             }
 
             trimmed.startsWith("|") && trimmed.endsWith("|") -> {
                 flushPara()
-                val rows = ArrayList<String>()
+                val rows = ArrayList<List<String>>()
                 while (i < lines.size) {
                     val t = lines[i].trim()
                     if (t.startsWith("|") && t.endsWith("|")) {
-                        if (!t.matches(Regex("^[|:\\-\\s]+$"))) rows.add(t)
+                        if (!t.matches(Regex("^[|:\\-\\s]+$"))) {
+                            rows.add(
+                                t.trim('|').split('|').map { it.trim() },
+                            )
+                        }
                         i++
                     } else break
                 }
@@ -145,7 +175,6 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
 ) {
     val blocks = remember(md) { parse(md) }
-    val mono = FontFamily.Monospace
     val accent = MaterialTheme.colorScheme.primary
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -156,16 +185,28 @@ fun MarkdownText(
                 is Block.Heading -> Text(
                     inlineMd(b.text, color, accent),
                     style = when (b.level) {
-                        1 -> MaterialTheme.typography.titleMedium
-                        2 -> MaterialTheme.typography.titleSmall
+                        1 -> MaterialTheme.typography.titleLarge
+                        2 -> MaterialTheme.typography.titleMedium
+                        3 -> MaterialTheme.typography.titleSmall
                         else -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
                     },
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = if (b.level <= 2) 6.dp else 3.dp),
                 )
 
                 is Block.Bullet -> Row(Modifier.padding(start = (b.indent * 12).dp)) {
-                    val numbered = b.text.matches(Regex("^\\d+\\..*"))
-                    if (!numbered) Text("•", color = color, modifier = Modifier.padding(end = 6.dp))
+                    val marker = when {
+                        b.task == true -> "☑"
+                        b.task == false -> "☐"
+                        else -> b.marker
+                    }
+                    if (marker != null) {
+                        Text(
+                            marker,
+                            color = if (b.task != null) accent else color,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
                     Text(inlineMd(b.text, color, accent), style = MaterialTheme.typography.bodyMedium)
                 }
 
@@ -186,21 +227,51 @@ fun MarkdownText(
                     )
                 }
 
-                is Block.Table -> Text(
-                    b.lines.joinToString("\n"),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono, fontSize = 12.sp),
-                    color = color,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                        .padding(8.dp)
-                        .horizontalScroll(rememberScrollState()),
+                is Block.Table -> TableBlock(b.rows, color, accent)
+
+                Block.Rule -> HorizontalDivider(
+                    Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
                 )
 
                 is Block.Para -> Text(
                     inlineMd(b.text, color, accent),
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            }
+        }
+    }
+}
+
+/** 表格按列真实排版，列宽均分，横向可滚动 */
+@Composable
+private fun TableBlock(rows: List<List<String>>, color: Color, accent: Color) {
+    if (rows.isEmpty()) return
+    val cols = rows.maxOf { it.size }.coerceAtLeast(1)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+            .padding(vertical = 4.dp),
+    ) {
+        rows.forEachIndexed { index, row ->
+            val header = index == 0
+            Row(Modifier.fillMaxWidth()) {
+                for (c in 0 until cols) {
+                    Text(
+                        inlineMd(row.getOrElse(c) { "" }, if (header) color else color, accent),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        modifier = Modifier
+                            .width(110.dp)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    )
+                }
+            }
+            if (header && rows.size > 1) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
     }
@@ -261,17 +332,30 @@ private fun isWordStart(s: String, i: Int): Boolean =
 private fun isWordEnd(s: String, i: Int): Boolean =
     i == s.lastIndex || s[i + 1].isWhitespace() || s[i + 1] in "）)】]，,。.！!？?:：;；"
 
-/** 行内语法：**粗**、*斜*、`code`、[文字](链接) */
+/** 行内语法：**粗**、*斜*、~~删除~~、`code`、[文字](链接) */
 private fun inlineMd(text: String, color: Color, accent: Color): AnnotatedString = buildAnnotatedString {
     var i = 0
     val mono = FontFamily.Monospace
     while (i < text.length) {
         val rest = text.substring(i)
         when {
-            rest.startsWith("**") -> {
-                val end = text.indexOf("**", i + 2)
+            rest.startsWith("**") || rest.startsWith("__") -> {
+                val mark = rest.substring(0, 2)
+                val end = text.indexOf(mark, i + 2)
                 if (end > 0) {
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = color)) {
+                        append(text.substring(i + 2, end))
+                    }
+                    i = end + 2
+                } else {
+                    append(rest[0]); i++
+                }
+            }
+
+            rest.startsWith("~~") -> {
+                val end = text.indexOf("~~", i + 2)
+                if (end > 0) {
+                    withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = color)) {
                         append(text.substring(i + 2, end))
                     }
                     i = end + 2
@@ -300,7 +384,9 @@ private fun inlineMd(text: String, color: Color, accent: Color): AnnotatedString
                 val mid = text.indexOf("](", i)
                 val end = if (mid > 0) text.indexOf(')', mid) else -1
                 if (mid > 0 && end > 0) {
-                    withStyle(SpanStyle(color = accent)) {
+                    withStyle(
+                        SpanStyle(color = accent, textDecoration = TextDecoration.Underline),
+                    ) {
                         append(text.substring(i + 1, mid))
                     }
                     i = end + 1

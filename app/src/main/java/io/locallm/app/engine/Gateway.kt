@@ -187,7 +187,8 @@ object Gateway {
             writeEmpty(out, 204)
             return
         }
-        if (!authorized(headers)) {
+        // 模型列表与健康检查永远免鉴权：客户端要能先拉列表再决定用哪个 key
+        if (!isPublic(method, path) && !authorized(headers)) {
             writeJson(
                 out,
                 401,
@@ -368,6 +369,14 @@ object Gateway {
         "error",
         JSONObject().put("message", "model not found").put("type", "invalid_request_error"),
     )
+
+    /** 免鉴权的只读路径 */
+    private fun isPublic(method: String, path: String): Boolean {
+        if (method != "GET" && method != "HEAD") return false
+        return path == "/" || path == "/v1" ||
+            path == "/models" || path == "/v1/models" || path.startsWith("/v1/models/") ||
+            path == "/health" || path == "/v1/health"
+    }
 
     private fun authorized(headers: Map<String, String>): Boolean {
         val key = ServerManager.apiKey().trim()

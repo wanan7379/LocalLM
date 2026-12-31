@@ -27,9 +27,13 @@ object ServerManager {
         val phase: Phase = Phase.STOPPED,
         val message: String? = null,
         val log: String = "",
+        /** 已经因 GPU 失败回退过一次，避免死循环 */
+        val retriedCpu: Boolean = false,
     ) {
         val running: Boolean get() = phase == Phase.RUNNING
         val baseUrl: String get() = "http://127.0.0.1:$port/v1"
+        /** 带 mmproj 的视觉模型才能收图片 */
+        val vision: Boolean get() = ModelStore.mmprojFor(model) != null
     }
 
     private const val PREF = "server"
@@ -103,32 +107,56 @@ object ServerManager {
             else -> primary()?.baseUrl ?: "http://127.0.0.1:${Gateway.DEFAULT_PORT}/v1"
         }
 
-    /** 对话用的模型名：默认实例的 alias，网关据此路由 */
-    fun chatModel(): String = primary()?.alias ?: "local"
+    /** 对话用的模型名：用户在聚合模型列表里选的那一个，没选就退回默认实例 */
+    fun chatModel(): String {
+        val picked = App.ctx.getSharedPreferences(PREF, 0).getString("chat_model", null)
+        val running = _instances.value.filter { it.running }
+        picked?.let { p -> running.firstOrNull { it.alias.equals(p, true) }?.let { return it.alias } }
+        return primary()?.alias ?: "local"
+    }
+
+    fun setChatModel(alias: String) {
+        App.ctx.getSharedPreferences(PREF, 0).edit().putString("chat_model", alias).apply()
+    }
+
+    /** 发图片时优先选一个能看图的实例，避免把图片发给纯文本模型报 400 */
+    fun visionInstance(): Instance? = _instances.value.firstOrNull { it.running && it.vision }
 
     private val runners = HashMap<String, ProcRunner>()
     private val logs = HashMap<String, StringBuilder>()
+    /** 主动停止的实例，区分“用户停止”和“GPU 启动失败” */
+    private val stoppingIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
         .build()
 
-    /** GPU 后端是否可用（Vulkan / CUDA 编进二进制才有） */
+    /** GPU 后端是否可用：要求随包带了 Vulkan 版二进并且设备上真的能枚举出 Vulkan 设备 */
     @Volatile
     private var gpuProbe: Boolean? = null
 
     fun gpuAvailable(): Boolean {
         gpuProbe?.let { return it }
-        val ok = try {
-            val p = ProcessBuilder(NativeBin.server().absolutePath, "--list-devices")
-                .redirectErrorStream(true)
-                .start()
-            val out = p.inputStream.bufferedReader().readText()
-            p.waitFor()
-            out.contains("Vulkan", true) || out.contains("CUDA", true)
-        } catch (_: Exception) {
+        val ok = if (android.os.Build.VERSION.SDK_INT < 28) {
             false
+        } else {
+            try {
+                val bin = NativeBin.serverVulkan()
+                if (!bin.exists()) {
+                    false
+                } else {
+                    bin.setExecutable(true, false)
+                    val p = ProcessBuilder(bin.absolutePath, "--list-devices")
+                        .redirectErrorStream(true)
+                        .start()
+                    val out = p.inputStream.bufferedReader().readText()
+                    p.waitFor()
+                    out.contains("Vulkan", true) || out.contains("CUDA", true)
+                }
+            } catch (_: Exception) {
+                false
+            }
         }
         gpuProbe = ok
         return ok
@@ -157,13 +185,21 @@ object ServerManager {
         logs.remove(id)
     }
 
+    /** GPU 初始化失败时回退 CPU，只回退一次 */
+    private fun fallbackToCpu(id: String) {
+        _instances.update { list ->
+            list.map { if (it.id == id) it.copy(gpu = false, retriedCpu = true) else it }
+        }
+        start(id)
+    }
+
     fun start(id: String, ctxSize: Int = 2048, threads: Int = threadsFor()) {
         val inst = _instances.value.firstOrNull { it.id == id } ?: return
         if (inst.phase == Phase.STARTING || inst.phase == Phase.RUNNING) return
-        val key = apiKey().trim()
-        val lan = lanEnabled()
+        stoppingIds.remove(id)
         logs[id] = StringBuilder()
         update(id, phase = Phase.STARTING, message = "加载中…")
+        AppLog.info("server", "启动实例 ${inst.alias} · 端口 ${inst.port} · ${if (inst.gpu) "GPU" else "CPU"}")
         // 有实例要跑就顺手把统一入口拉起来，多个实例的模型就能被一起列出来
         Gateway.sync()
 
@@ -171,9 +207,10 @@ object ServerManager {
             add("-m"); add(inst.model.absolutePath)
             ModelStore.mmprojFor(inst.model)?.let { add("--mmproj"); add(it.absolutePath) }
             add("--alias"); add(inst.alias)
-            add("--host"); add(if (lan) "0.0.0.0" else "127.0.0.1")
+            // 实例只监听回环：局域网访问统一走网关，鉴权也只在网关做，
+            // 这样 /v1/models 裸访问也能拿到列表（llama-server 自己的 --api-key 是全局的，没法放行单个路径）
+            add("--host"); add("127.0.0.1")
             add("--port"); add(inst.port.toString())
-            if (key.isNotEmpty()) { add("--api-key"); add(key) }
             add("-c"); add(ctxSize.toString())
             add("-t"); add(threads.toString())
             add("-ngl"); add(if (inst.gpu) "99" else "0")
@@ -183,17 +220,32 @@ object ServerManager {
         val logFile = File(App.ctx.filesDir, "logs/server-${inst.port}.log")
         val runner = ProcRunner("llama-server-${inst.port}")
         runners[id] = runner
-        runner.start(NativeBin.server(), args, logFile, onLine = { line ->
+        runner.start(NativeBin.serverFor(inst.gpu), args, logFile, onLine = { line ->
             val sb = logs[id] ?: StringBuilder()
             sb.append(line).append('\n')
             if (sb.length > 20_000) sb.delete(0, sb.length - 20_000)
             logs[id] = sb
+            if (line.contains("error", true) || line.contains("failed", true) || line.contains("abort", true)) {
+                AppLog.error("server", "[${inst.alias}] $line")
+            }
         }, onExit = { code ->
-            update(
-                id,
-                phase = if (code == 0) Phase.STOPPED else Phase.ERROR,
-                message = if (code == 0) "已停止" else "异常退出 ($code)",
-            )
+            val cur = _instances.value.firstOrNull { it.id == id }
+            val manual = stoppingIds.remove(id)
+            when {
+                !manual && code != 0 && cur != null && cur.gpu && !cur.retriedCpu -> {
+                    AppLog.error("server", "实例 ${inst.alias} GPU 初始化失败（退出码 $code），回退 CPU")
+                    update(id, phase = Phase.STOPPED, message = "GPU 初始化失败，回退 CPU 重试")
+                    fallbackToCpu(id)
+                }
+                manual || code == 0 -> {
+                    AppLog.info("server", "实例 ${inst.alias} 已停止")
+                    update(id, phase = Phase.STOPPED, message = "已停止")
+                }
+                else -> {
+                    AppLog.error("server", "实例 ${inst.alias} 异常退出（退出码 $code）")
+                    update(id, phase = Phase.ERROR, message = "异常退出 ($code)")
+                }
+            }
         })
 
         Thread({
@@ -211,6 +263,7 @@ object ServerManager {
     }
 
     fun stop(id: String) {
+        stoppingIds.add(id)
         runners.remove(id)?.stop()
         update(id, phase = Phase.STOPPED, message = null)
         // 全停了就没必要继续占着统一入口

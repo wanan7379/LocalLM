@@ -13,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -24,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -39,12 +42,17 @@ fun TrainScreen(vm: AppViewModel) {
     val state by vm.train.collectAsStateWithLifecycle()
     val active by vm.active.collectAsStateWithLifecycle()
     val metas by vm.metas.collectAsStateWithLifecycle()
+    val models by vm.models.collectAsStateWithLifecycle()
 
     var urls by rememberSaveable { mutableStateOf("") }
     var epochs by rememberSaveable { mutableIntStateOf(1) }
     var ctx by rememberSaveable { mutableIntStateOf(512) }
+    var basePath by remember { mutableStateOf<String?>(null) }
+    var showBases by remember { mutableStateOf(false) }
 
-    val meta = active?.let { metas[it.name] }
+    // 默认用对话当前模型，但允许单独挑一个更小的基座
+    val base = models.firstOrNull { it.file.absolutePath == basePath }?.file ?: active
+    val meta = base?.let { metas[it.name] }
     val linkCount = urls.split('\n', ' ', ',').count { it.trim().startsWith("http") }
 
     Column(Modifier.fillMaxSize()) {
@@ -73,10 +81,42 @@ fun TrainScreen(vm: AppViewModel) {
             Spacer(Modifier.height(12.dp))
 
             SectionCard(title = "训练参数") {
-                Text(
-                    "基座：${active?.name ?: "未选择"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showBases = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "基座：" + (base?.name ?: "未选择"),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                    DropdownMenu(expanded = showBases, onDismissRequest = { showBases = false }) {
+                        if (models.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("还没有模型，先去「模型」页下载") },
+                                onClick = { showBases = false },
+                            )
+                        }
+                        models.forEach { m ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        (if (base?.name == m.name) "✓ " else "") + m.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                },
+                                onClick = {
+                                    basePath = m.file.absolutePath
+                                    showBases = false
+                                },
+                            )
+                        }
+                    }
+                }
                 if (meta != null) {
                     Text(
                         "${meta.architecture} · ${meta.paramLabel} 参数 · ${meta.quantLabel}" +
@@ -135,8 +175,8 @@ fun TrainScreen(vm: AppViewModel) {
         ) {
             Row(Modifier.fillMaxWidth().padding(16.dp)) {
                 Button(
-                    onClick = { vm.startTraining(urls, epochs, ctx) },
-                    enabled = !state.busy && linkCount > 0 && active != null,
+                    onClick = { vm.startTraining(urls, epochs, ctx, base) },
+                    enabled = !state.busy && linkCount > 0 && base != null,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
                 ) { Text(if (state.busy) "训练中…" else "开始训练") }

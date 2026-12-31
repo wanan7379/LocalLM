@@ -99,6 +99,8 @@ fun ChatScreen(vm: AppViewModel) {
     val currentId by vm.currentId.collectAsStateWithLifecycle()
     val transcribing by vm.transcribing.collectAsStateWithLifecycle()
     val expandedSet by vm.expanded.collectAsStateWithLifecycle()
+    val chatModels by vm.chatModels.collectAsStateWithLifecycle()
+    val chatModel by vm.chatModel.collectAsStateWithLifecycle()
 
     val ctx = LocalContext.current
     var input by remember { mutableStateOf("") }
@@ -113,7 +115,7 @@ fun ChatScreen(vm: AppViewModel) {
     val listState = rememberLazyListState()
 
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        images = (images + (uris ?: emptyList())).take(4)
+        images = (images + (uris ?: emptyList())).take(9)
     }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u ->
         u?.let { video = it }
@@ -145,7 +147,11 @@ fun ChatScreen(vm: AppViewModel) {
         val f = AudioCapture.stop(ctx)
         if (f != null) {
             audio = f
-            vm.transcribe(f) { text -> input = if (input.isBlank()) text else input + text }
+            // 转写成功后文本已经填进输入框，wav 不再随消息发出去（纯文本模型收到音频会 400）
+            vm.transcribe(f) { text ->
+                input = if (input.isBlank()) text else input + text
+                audio = null
+            }
         } else {
             vm.toastPublic("录音失败，请重试")
         }
@@ -211,7 +217,10 @@ fun ChatScreen(vm: AppViewModel) {
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 Text(
-                    "模型 · " + (active?.name ?: "未选择"),
+                    "模型 · " + when {
+                        chatModels.isNotEmpty() -> chatModel
+                        else -> active?.name ?: "未选择"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -219,21 +228,52 @@ fun ChatScreen(vm: AppViewModel) {
                 )
             }
             DropdownMenu(expanded = showModels, onDismissRequest = { showModels = false }) {
-                if (models.isEmpty()) {
+                // 第一段是统一入口 /v1/models 返回的模型（多实例聚合）
+                if (chatModels.isNotEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("统一入口 · ${chatModels.size} 个模型", style = MaterialTheme.typography.labelSmall) },
+                        onClick = {},
+                        enabled = false,
+                    )
+                    chatModels.forEach { id ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    (if (chatModel == id) "✓ " else "") + id,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            },
+                            onClick = { vm.selectChatModel(id); showModels = false },
+                        )
+                    }
+                }
+                // 第二段是本地文件，点选后下次发送会自动起服务
+                if (models.isNotEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("本地模型（点击切换基座）", style = MaterialTheme.typography.labelSmall) },
+                        onClick = {},
+                        enabled = false,
+                    )
+                    models.forEach { m ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    (if (active?.name == m.name) "✓ " else "") + m.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            },
+                            onClick = {
+                                vm.useModel(m.file)
+                                vm.selectChatModel(ServerManager.shortName(m.file))
+                                showModels = false
+                            },
+                        )
+                    }
+                }
+                if (chatModels.isEmpty() && models.isEmpty()) {
                     DropdownMenuItem(
                         text = { Text("还没有模型，去“模型”页下载") },
                         onClick = { showModels = false },
-                    )
-                }
-                models.forEach { m ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                (if (active?.name == m.name) "✓ " else "") + m.name,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        },
-                        onClick = { vm.useModel(m.file); showModels = false },
                     )
                 }
             }
@@ -270,8 +310,8 @@ fun ChatScreen(vm: AppViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                images.take(3).forEach { uri -> Thumb(uri, 44) }
-                if (images.size > 3) Text("+${images.size - 3}", style = MaterialTheme.typography.bodySmall)
+                images.take(4).forEach { uri -> Thumb(uri, 44) }
+                if (images.size > 4) Text("+${images.size - 4}", style = MaterialTheme.typography.bodySmall)
                 if (video != null) {
                     Chip("视频 · 4 帧") { video = null }
                 }
@@ -480,7 +520,10 @@ private fun Bubble(m: ChatMsg, expanded: Boolean, onToggle: () -> Unit) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 if (m.images.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        m.images.take(4).forEach { Thumb(Uri.parse(it), 96) }
+                        m.images.take(6).forEach { Thumb(Uri.parse(it), 96) }
+                        if (m.images.size > 6) {
+                            Text("+${m.images.size - 6}", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                 }

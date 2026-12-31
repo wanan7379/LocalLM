@@ -35,6 +35,35 @@ object Engine {
 
     private var proc: Process? = null
 
+    /** 用户主动停止时不要触发 GPU→CPU 自动回退 */
+    @Volatile
+    private var stopping = false
+
+    @Volatile
+    private var gpuProbe: Boolean? = null
+
+    /** 当前 llama-server 是否带 GPU 后端（Vulkan/CUDA） */
+    fun gpuAvailable(): Boolean {
+        gpuProbe?.let { return it }
+        val exe = bin("llama-server")
+        val ok = if (!exe.exists()) {
+            false
+        } else {
+            try {
+                val p = ProcessBuilder(exe.absolutePath, "--list-devices")
+                    .redirectErrorStream(true)
+                    .start()
+                val out = p.inputStream.bufferedReader().readText()
+                p.waitFor()
+                Regex("vulkan|cuda", RegexOption.IGNORE_CASE).containsMatchIn(out)
+            } catch (_: Exception) {
+                false
+            }
+        }
+        gpuProbe = ok
+        return ok
+    }
+
     fun shortName(file: File): String {
         val base = file.name.removeSuffix(".gguf")
         val drop = Regex("^(q[0-9].*|f16|f32|bf16|iq[0-9].*|ud-.*|q8_0|q4_k_m|q5_k_m|q6_k)$", RegexOption.IGNORE_CASE)
@@ -42,8 +71,12 @@ object Engine {
         return parts.joinToString("-").lowercase().take(32).ifBlank { base.lowercase().take(32) }
     }
 
+    /** 视觉投影文件（mmproj-*.gguf）只是附属文件，不能当对话模型 */
+    fun isChatModel(f: File): Boolean =
+        f.name.endsWith(".gguf", ignoreCase = true) && !f.name.startsWith("mmproj-")
+
     fun models(): List<File> =
-        modelsDir.listFiles { f -> f.isFile && f.name.endsWith(".gguf") }
+        modelsDir.listFiles { f -> f.isFile && isChatModel(f) }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
 
@@ -61,10 +94,12 @@ object Engine {
         key: String = "",
         alias: String = "",
         gpu: Boolean = false,
+        retriedCpu: Boolean = false,
         onLog: (String) -> Unit,
         onExit: (Int) -> Unit,
     ) {
         stopServer()
+        stopping = false
         apiKey = key
         val exe = bin("llama-server")
         if (!exe.exists()) {
@@ -78,22 +113,43 @@ object Engine {
             if (alias.isNotBlank()) { add("--alias"); add(alias) }
             add("--host"); add(if (lan) "0.0.0.0" else "127.0.0.1")
             add("--port"); add(port.toString())
-            if (key.isNotBlank()) { add("--api-key"); add(key) }
+            // 只有真的要暴露到局域网时才给 llama-server 设 key，
+            // 否则本机 /v1/models 也会被拦（llama-server 的 key 是全局的，没法只放行模型列表）
+            if (key.isNotBlank() && lan) { add("--api-key"); add(key) }
             add("--ctx-size"); add(ctxSize.toString())
             add("--threads"); add(threads.toString())
             add("-ngl"); add(if (gpu) "99" else "0")
             add("--jinja")
         }
         val pb = ProcessBuilder(args).directory(root).redirectErrorStream(true)
+        val logFile = File(logsDir, "server.log")
+        runCatching { logFile.writeText("") }
+        appLog("I", "启动服务：${args.joinToString(" ")}")
         val p = pb.start()
         proc = p
         Thread {
-            p.inputStream.bufferedReader().forEachLine { onLog(it) }
-            onExit(p.waitFor())
+            p.inputStream.bufferedReader().forEachLine { line ->
+                runCatching { logFile.appendText(line + "\n") }
+                onLog(line)
+            }
+            val code = p.waitFor()
+            appLog(if (code == 0) "I" else "E", "llama-server 退出码 $code")
+            if (!stopping && gpu && code != 0 && !retriedCpu) {
+                appLog("E", "GPU 后端初始化失败，回退 CPU 重试")
+                onLog("GPU 后端初始化失败，回退 CPU 重试")
+                startServer(
+                    model = model, mmproj = mmproj, ctxSize = ctxSize, threads = threads,
+                    lan = lan, key = key, alias = alias, gpu = false, retriedCpu = true,
+                    onLog = onLog, onExit = onExit,
+                )
+            } else {
+                onExit(code)
+            }
         }.apply { isDaemon = true }.start()
     }
 
     fun stopServer() {
+        stopping = true
         proc?.let { p ->
             try {
                 p.destroy()
@@ -203,7 +259,7 @@ object Engine {
         return p.waitFor()
     }
 
-    /** whisper 转写（wav），返回文本 */
+    /** whisper 转写（wav），返回文本；stdout 是结果，stderr 是日志，必须分开读 */
     fun transcribe(wav: File, lang: String = "zh"): String {
         val exe = bin("whisper-cli")
         val model = whisperModels().firstOrNull() ?: error("未下载 whisper 模型")
@@ -212,11 +268,51 @@ object Engine {
             exe.absolutePath, "-m", model.absolutePath, "-f", wav.absolutePath,
             "-l", lang, "-nt", "-np", "-t", "4",
         )
-        val p = ProcessBuilder(args).directory(root).redirectErrorStream(true).start()
+        val p = ProcessBuilder(args).directory(root).redirectErrorStream(false).start()
+        val err = StringBuilder()
+        val drain = Thread {
+            runCatching {
+                p.errorStream.bufferedReader().forEachLine { if (err.length < 4000) err.append(it).append('\n') }
+            }
+        }.apply { isDaemon = true; start() }
         val out = p.inputStream.bufferedReader().readText()
-        p.waitFor()
-        return out.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+        val code = p.waitFor()
+        runCatching { drain.join(500) }
+        if (code != 0) appLog("E", "whisper 退出码 $code：${err.takeLast(300)}")
+        return cleanTranscript(out)
     }
+
+    /** 过滤 whisper / ggml / miniaudio 的非结果行 */
+    fun cleanTranscript(raw: String): String {
+        val noise = listOf(
+            "read_audio_data", "miniaudio", "whisper_", "ggml_", "system_info",
+            "load_time", "encode_time", "decode_time", "sample time", "acquire", "compute buffer",
+        )
+        val logPrefix = Regex("^(main:|init:|load:|encode:|decode:|error:|warning:|whisper_init|ggml_)", RegexOption.IGNORE_CASE)
+        return raw.replace("\r", "\n")
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .filter { line ->
+                val lower = line.lowercase()
+                !line.startsWith("[") && !logPrefix.containsMatchIn(line) &&
+                    noise.none { lower.contains(it) }
+            }
+            .joinToString(" ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /** 应用运行/报错日志：logs/app.log，界面上能直接看 */
+    fun appLog(level: String, message: String) {
+        val line = "${java.time.LocalDateTime.now().withNano(0)} $level: $message"
+        runCatching { File(logsDir, "app.log").appendText(line + "\n") }
+        if (level == "E") System.err.println(line) else println(line)
+    }
+
+    fun appLogText(): String = runCatching {
+        File(logsDir, "app.log").takeIf { it.exists() }?.readLines()?.takeLast(200)?.joinToString("\n") ?: ""
+    }.getOrDefault("")
 
     fun lanIp(): String? = try {
         java.net.NetworkInterface.getNetworkInterfaces().toList()
@@ -230,7 +326,7 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases） ----------------
 
-    const val VERSION = "0.8.0"
+    const val VERSION = "0.8.1"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
 

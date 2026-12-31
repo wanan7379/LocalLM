@@ -132,7 +132,8 @@ object ChatClient {
             call.execute().use { resp ->
                 val raw = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) error("HTTP ${resp.code}: ${raw.take(200)}")
-                return JSONObject(raw).optString("text", "").trim()
+                // 有的实现会把 whisper 日志混进 text 里，统一清一遍
+                return WhisperManager.cleanTranscript(JSONObject(raw).optString("text", ""))
             }
         } finally {
             current = null

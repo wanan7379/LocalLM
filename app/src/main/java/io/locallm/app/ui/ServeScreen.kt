@@ -6,7 +6,9 @@ import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,6 +55,7 @@ import io.locallm.app.AppViewModel
 import io.locallm.app.engine.Gateway
 import io.locallm.app.engine.ServerManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -69,10 +73,12 @@ fun ServeScreen(vm: AppViewModel) {
     var gpuOk by remember { mutableStateOf(false) }
     var gatewayOn by remember { mutableStateOf(Gateway.enabled()) }
     var gatewayPortText by remember { mutableStateOf(Gateway.port().toString()) }
+    var logId by remember { mutableStateOf<String?>(null) }
     val gatewayStatus by vm.gateway.collectAsStateWithLifecycle()
     // 探测要起子进程，放到 IO 线程，别卡住界面
     LaunchedEffect(Unit) {
         gpuOk = withContext(Dispatchers.IO) { vm.gpuAvailable() }
+        if (gpuOk) gpu = true
     }
     val running = instances.count { it.running }
 
@@ -146,7 +152,8 @@ fun ServeScreen(vm: AppViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text("GPU 加速（-ngl 99）", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            if (gpuOk) "已检测到 GPU 后端" else "当前内核为 CPU 版，开关不会生效；需要 Vulkan 版二进制",
+                            if (gpuOk) "已检测到 Vulkan 设备，默认开启；启动失败会自动回退 CPU"
+                            else "未检测到可用 GPU（或系统低于 Android 9），使用 CPU 版",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (gpuOk) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -223,6 +230,13 @@ fun ServeScreen(vm: AppViewModel) {
                                 onClick = { vm.startInstance(inst.id) },
                                 shape = RoundedCornerShape(10.dp),
                             ) { Text("启动") }
+                        }
+                        IconButton(onClick = { logId = inst.id }) {
+                            Icon(
+                                Icons.Filled.List,
+                                contentDescription = "查看日志",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         IconButton(onClick = { vm.removeInstance(inst.id) }) {
                             Icon(
@@ -321,7 +335,7 @@ fun ServeScreen(vm: AppViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text("允许局域网访问", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            if (lan) "绑定 0.0.0.0，同网段设备可访问" else "仅本机 127.0.0.1 可访问",
+                            if (lan) "网关绑定 0.0.0.0，同网段可访问；实例仍只监听本机" else "仅本机 127.0.0.1 可访问",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -386,7 +400,8 @@ fun ServeScreen(vm: AppViewModel) {
                     )
                 }
                 Text(
-                    "主机与密钥的改动要重启实例才生效。密钥只发给信任的人；明文 HTTP，别直接暴露公网。",
+                    "模型列表 /v1/models 永远免鉴权，方便客户端先拉列表；其余接口校验密钥。" +
+                        "密钥只发给信任的人；明文 HTTP，别直接暴露公网。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
@@ -432,20 +447,100 @@ fun ServeScreen(vm: AppViewModel) {
                 }
             }
 
-            instances.firstOrNull { it.running }?.let { inst ->
+            val logTarget = instances.firstOrNull { it.id == logId }
+                ?: instances.firstOrNull { it.running }
+                ?: instances.firstOrNull()
+            if (logTarget != null) {
                 Spacer(Modifier.height(12.dp))
-                SectionCard(title = "日志 · ${inst.alias}") {
+                var logText by remember(logTarget.id) { mutableStateOf(vm.instanceLog(logTarget.id)) }
+                var logPick by remember { mutableStateOf(false) }
+                LaunchedEffect(logTarget.id) {
+                    while (true) {
+                        logText = vm.instanceLog(logTarget.id)
+                        delay(1000)
+                    }
+                }
+                SectionCard(
+                    title = "实例日志 · ${logTarget.alias}",
+                    trailing = {
+                        Box {
+                            OutlinedButton(
+                                onClick = { logPick = true },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            ) {
+                                Text("切换实例 (${instances.size})", style = MaterialTheme.typography.bodySmall)
+                            }
+                            DropdownMenu(expanded = logPick, onDismissRequest = { logPick = false }) {
+                                instances.forEach { i ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                (if (i.id == logTarget.id) "✓ " else "") + "${i.alias} · ${i.port}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        },
+                                        onClick = { logId = i.id; logPick = false },
+                                    )
+                                }
+                            }
+                        }
+                    },
+                ) {
                     Text(
-                        vm.instanceLog(inst.id).takeLast(4000).ifBlank { "暂无输出" },
+                        logText.takeLast(6000).ifBlank { "暂无输出" },
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         lineHeight = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 200.dp)
+                            .heightIn(max = 240.dp)
                             .verticalScroll(rememberScrollState()),
                     )
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { copy(logText.takeLast(6000)) },
+                            shape = RoundedCornerShape(10.dp),
+                        ) { Text("复制日志") }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            var appLog by remember { mutableStateOf(io.locallm.app.engine.AppLog.read()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    appLog = io.locallm.app.engine.AppLog.read()
+                    delay(1500)
+                }
+            }
+            SectionCard(title = "运行/报错日志") {
+                Text(
+                    appLog.takeLast(6000).ifBlank { "暂无记录" },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { copy(appLog) },
+                        enabled = appLog.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("复制") }
+                    OutlinedButton(
+                        onClick = {
+                            io.locallm.app.engine.AppLog.clear()
+                            appLog = ""
+                        },
+                        enabled = appLog.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("清空") }
                 }
             }
 

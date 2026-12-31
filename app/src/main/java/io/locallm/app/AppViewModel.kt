@@ -78,10 +78,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val serverLog get() = ServerManager::logOf
     val train = TrainManager.state
 
+    /** 对话可选的模型：来自统一入口 /v1/models（多实例聚合结果） */
+    private val _chatModels = MutableStateFlow<List<String>>(emptyList())
+    val chatModels: StateFlow<List<String>> = _chatModels.asStateFlow()
+
+    private val _chatModel = MutableStateFlow(ServerManager.chatModel())
+    val chatModel: StateFlow<String> = _chatModel.asStateFlow()
+
+    private val modelsHttp = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+
     init {
         refreshDevice()
         refreshModels()
         _active.value = ModelStore.active()
+
+        viewModelScope.launch {
+            ServerManager.instances.collect {
+                refreshChatModels()
+            }
+        }
 
         val saved = ChatStore.load()
         _sessions.value = saved
@@ -92,6 +110,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             newSession()
         }
+    }
+
+    /** 从聚合入口拉模型列表；接口不可用时退回本机运行中实例的别名 */
+    private suspend fun refreshChatModels() {
+        val remote = withContext(Dispatchers.IO) {
+            runCatching { fetchModels(ServerManager.baseUrl) }.getOrDefault(emptyList())
+        }
+        val locals = ServerManager.instances.value.filter { it.running }.map { it.alias }
+        _chatModels.value = remote.ifEmpty { locals }
+        _chatModel.value = ServerManager.chatModel()
+    }
+
+    private fun fetchModels(baseUrl: String): List<String> {
+        val req = okhttp3.Request.Builder().url("$baseUrl/models").build()
+        modelsHttp.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val obj = org.json.JSONObject(resp.body?.string() ?: "{}")
+            val arr = obj.optJSONArray("data") ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("id") }
+                .filter { it.isNotBlank() }
+        }
+    }
+
+    /** 切换对话使用的模型（对应统一入口返回的模型 id） */
+    fun selectChatModel(id: String) {
+        ServerManager.setChatModel(id)
+        _chatModel.value = id
+    }
+
+    fun refreshChatModelList() {
+        viewModelScope.launch { refreshChatModels() }
     }
 
     fun refreshDevice() {
@@ -401,6 +450,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
 
+                // 图片/视频必须交给带 mmproj 的视觉实例，否则 llama-server 会直接 400
+                var model = ServerManager.chatModel()
+                if (imageUris.isNotEmpty() || videoUri != null) {
+                    val running = ServerManager.instances.value.filter { it.running }
+                    val current = running.firstOrNull { it.alias.equals(model, true) } ?: running.firstOrNull()
+                    if (current != null && !current.vision) {
+                        val vision = ServerManager.visionInstance()
+                        if (vision == null) {
+                            toast("当前模型不支持图片：请用 SmolVLM 等带 mmproj 的视觉模型新建实例")
+                            return@launch
+                        }
+                        model = vision.alias
+                        toast("已切换到视觉模型 ${vision.alias} 处理图片")
+                    }
+                }
+
                 val images = withContext(Dispatchers.IO) {
                     val list = ArrayList<String>()
                     imageUris.forEach { u -> encodeImage(u)?.let { list.add(it) } }
@@ -449,7 +514,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ChatClient.chat(
                         ServerManager.baseUrl,
                         turns,
-                        model = ServerManager.chatModel(),
+                        model = model,
                         onReasoning = { r ->
                             reasonBuf.append(r)
                             updateLast(textBuf.toString(), reasonBuf.toString())
@@ -470,6 +535,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 finishLast(_chat.value.lastOrNull()?.content?.ifBlank { "（已停止生成）" } ?: "（已停止生成）")
                 throw e
             } catch (e: Exception) {
+                io.locallm.app.engine.AppLog.throwable("chat", e)
                 finishLast("⚠️ 推理失败：${e.message ?: e.javaClass.simpleName}")
             } finally {
                 _busyChat.value = false
@@ -536,8 +602,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun encodeImage(uri: Uri): String? {
         return try {
             val cr = getApplication<Application>().contentResolver
-            val src = cr.openInputStream(uri).use { BitmapFactory.decodeStream(it) }
-                ?: run { toast("图片读取失败"); return null }
+            // 先只读尺寸再按需降采样，避免直接 decode 原图把内存打爆（多选大图时最容易 400/OOM）
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                toast("图片读取失败")
+                return null
+            }
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+            val src = cr.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: run { toast("图片读取失败"); return null }
             val max = 896
             val scale = minOf(1f, max.toFloat() / maxOf(src.width, src.height))
             val bmp: Bitmap = if (scale < 1f) {
@@ -552,6 +628,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         } catch (e: Exception) {
+            io.locallm.app.engine.AppLog.throwable("image", e)
             toast("图片处理失败：${e.message}")
             null
         }
@@ -559,9 +636,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 训练 ----------------
 
-    fun startTraining(rawUrls: String, epochs: Int, ctxSize: Int) {
-        val base = _active.value ?: run {
+    fun startTraining(rawUrls: String, epochs: Int, ctxSize: Int, baseModel: File? = null) {
+        val base = baseModel ?: _active.value ?: run {
             toast("请先选择一个基座模型")
+            return
+        }
+        if (!ModelStore.isChatModel(base)) {
+            toast("${base.name} 不是对话模型，不能作为训练基座")
             return
         }
         val urls = rawUrls.split('\n', ',', ' ')

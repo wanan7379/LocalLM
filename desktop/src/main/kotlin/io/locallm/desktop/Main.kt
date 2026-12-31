@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -119,11 +121,18 @@ fun main() = application {
     var apiKey by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("8080") }
     var gpu by remember { mutableStateOf(false) }
+    var gpuOk by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val ok = withContext(Dispatchers.IO) { Engine.gpuAvailable() }
+        gpuOk = ok
+        if (ok) gpu = true
+    }
 
     var dlText by remember { mutableStateOf<String?>(null) }
     var urls by remember { mutableStateOf("") }
     var trainLog by remember { mutableStateOf("") }
     var training by remember { mutableStateOf(false) }
+    var trainBase by remember { mutableStateOf<File?>(null) }
 
     fun refreshModels() {
         models = Engine.models()
@@ -270,9 +279,11 @@ fun main() = application {
                                 onUrls = { urls = it },
                                 log = trainLog,
                                 busy = training,
-                                baseName = active?.name ?: "未选择基座",
+                                baseName = (trainBase ?: active)?.name ?: "未选择基座",
+                                bases = models,
+                                onPickBase = { trainBase = it },
                                 onStart = {
-                                    val base = active
+                                    val base = trainBase ?: active
                                     if (base == null) {
                                         trainLog = "请先选择基座模型"
                                     } else if (urls.isBlank()) {
@@ -316,6 +327,7 @@ fun main() = application {
                                 onPort = { portText = it },
                                 gpu = gpu,
                                 onGpu = { gpu = it },
+                                gpuOk = gpuOk,
                                 onGenerate = { apiKey = generateKey() },
                                 onStart = {
                                     val m = active
@@ -567,8 +579,11 @@ private fun ColumnScope.TrainPane(
     log: String,
     busy: Boolean,
     baseName: String,
+    bases: List<File>,
+    onPickBase: (File) -> Unit,
     onStart: () -> Unit,
 ) {
+    var showBases by remember { mutableStateOf(false) }
     PaneHeader("训练", "抓取链接内容，在本机微调当前基座", trailing = { Pill(if (busy) "训练中" else "空闲", if (busy) Color(0xFFB26B00) else Mint) })
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
         CardBox("训练数据源") {
@@ -582,7 +597,22 @@ private fun ColumnScope.TrainPane(
         }
         Spacer(Modifier.height(12.dp))
         CardBox("基座") {
-            Text(baseName, style = MaterialTheme.typography.bodyMedium, color = Mint)
+            Box {
+                OutlinedButton(onClick = { showBases = true }, shape = RoundedCornerShape(10.dp)) {
+                    Text(baseName, color = Mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                DropdownMenu(expanded = showBases, onDismissRequest = { showBases = false }) {
+                    if (bases.isEmpty()) {
+                        DropdownMenuItem(text = { Text("还没有模型，先去「模型」页下载") }, onClick = { showBases = false })
+                    }
+                    bases.forEach { f ->
+                        DropdownMenuItem(
+                            text = { Text(f.name, style = MaterialTheme.typography.bodySmall) },
+                            onClick = { onPickBase(f); showBases = false },
+                        )
+                    }
+                }
+            }
             Text("训练器：${Engine.bin("llama-finetune").name}", style = MaterialTheme.typography.bodySmall, color = Dim)
         }
         Spacer(Modifier.height(12.dp))
@@ -617,6 +647,7 @@ private fun ColumnScope.ServePane(
     onPort: (String) -> Unit,
     gpu: Boolean,
     onGpu: (Boolean) -> Unit,
+    gpuOk: Boolean,
     onGenerate: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
@@ -663,14 +694,15 @@ private fun ColumnScope.ServePane(
             )
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("GPU 加速（-ngl 99）", style = MaterialTheme.typography.bodyMedium)
+                    Text("GPU 加速（Vulkan，-ngl 99）", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "需要 Vulkan/CUDA 版 llama-server.exe；当前为 CPU 版时不生效",
+                        if (gpuOk) "已检测到 Vulkan 设备，默认开启；启动失败会自动回退 CPU"
+                        else "当前 llama-server 没有 GPU 后端（仅 CPU），开关不可用",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Dim,
+                        color = if (gpuOk) Mint else Dim,
                     )
                 }
-                Switch(checked = gpu, onCheckedChange = onGpu)
+                Switch(checked = gpu, onCheckedChange = onGpu, enabled = gpuOk)
             }
             Text(
                 "改动端口后需重启服务；模型名会简化为 " + (Engine.models().firstOrNull()?.let { Engine.shortName(it) } ?: "local"),
@@ -714,7 +746,7 @@ private fun ColumnScope.ServePane(
                 ) { Text("复制") }
             }
             Text(
-                "改动主机/密钥后需重启服务。HTTP 明文，只在内网使用。",
+                "密钥只在开启局域网（绑定 0.0.0.0）时生效；本机 127.0.0.1 访问不需要，/v1/models 可直接取。HTTP 明文，只在内网使用。",
                 style = MaterialTheme.typography.bodySmall,
                 color = Dim,
                 modifier = Modifier.padding(top = 8.dp),
@@ -736,6 +768,23 @@ private fun ColumnScope.ServePane(
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        CardBox("运行/报错日志") {
+            var appLog by remember { mutableStateOf(Engine.appLogText()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    appLog = Engine.appLogText()
+                    kotlinx.coroutines.delay(1500)
+                }
+            }
+            Text(
+                appLog.takeLast(120).ifBlank { "暂无记录" },
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
             )
         }
         Spacer(Modifier.height(14.dp))

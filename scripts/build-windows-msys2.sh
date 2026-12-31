@@ -17,6 +17,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENDOR="$ROOT/.vendor"
 OUT="$ROOT/dist/win64"
 JOBS="${JOBS:-$(nproc)}"
+# GPU=cpu（默认）| vulkan：Vulkan 版需先装 mingw-w64-x86_64-vulkan-headers / vulkan-loader
+GPU="${GPU:-cpu}"
 
 mkdir -p "$VENDOR" "$OUT"
 
@@ -52,10 +54,13 @@ COMMON=(
   -DLLAMA_BUILD_EXAMPLES=OFF
   -DLLAMA_BUILD_TOOLS=ON
 )
+if [ "$GPU" = "vulkan" ]; then
+  COMMON+=(-DGGML_VULKAN=ON)
+fi
 
-echo "== 编译 llama.cpp =="
-cmake -S "$VENDOR/llama" -B "$VENDOR/llama/build-win-msys2" "${COMMON[@]}"
-cmake --build "$VENDOR/llama/build-win-msys2" --target llama-server llama-quantize -j "$JOBS"
+echo "== 编译 llama.cpp（GPU=$GPU）=="
+cmake -S "$VENDOR/llama" -B "$VENDOR/llama/build-win-msys2-$GPU" "${COMMON[@]}"
+cmake --build "$VENDOR/llama/build-win-msys2-$GPU" --target llama-server llama-quantize -j "$JOBS"
 
 echo "== 编译 whisper.cpp =="
 cmake -S "$VENDOR/whisper" -B "$VENDOR/whisper/build-win-msys2" \
@@ -63,11 +68,11 @@ cmake -S "$VENDOR/whisper" -B "$VENDOR/whisper/build-win-msys2" \
   -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF
 cmake --build "$VENDOR/whisper/build-win-msys2" --target whisper-cli -j "$JOBS"
 
-cp "$VENDOR/llama/build-win-msys2/bin/llama-server.exe"   "$OUT/"
-cp "$VENDOR/llama/build-win-msys2/bin/llama-quantize.exe" "$OUT/"
+cp "$VENDOR/llama/build-win-msys2-$GPU/bin/llama-server.exe"   "$OUT/"
+cp "$VENDOR/llama/build-win-msys2-$GPU/bin/llama-quantize.exe" "$OUT/"
 cp "$VENDOR/whisper/build-win-msys2/bin/whisper-cli.exe"  "$OUT/"
 
-echo "== 完成 =="
+echo "== 完成（GPU=$GPU）=="
 ls -la "$OUT"
 echo
-echo "如需 GPU 版本，追加 -DGGML_VULKAN=ON（得先装 mingw-w64-x86_64-vulkan + vulkan-sdk）"
+echo "Vulkan 版把 bin/vulkan-1.dll 一起分发；没有 Vulkan 设备的机器会在启动时自动回退 CPU"

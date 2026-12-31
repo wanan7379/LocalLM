@@ -18,6 +18,14 @@ object NativeBin {
 
     fun server(ctx: Context = App.ctx): File = File(dir(ctx), "libllamaserver.so")
 
+    /** Vulkan 后端版本：单独打包，Android 9+ 才用，老系统继续走 CPU 版 */
+    fun serverVulkan(ctx: Context = App.ctx): File = File(dir(ctx), "libllamaserver_vk.so")
+
+    fun serverFor(gpu: Boolean, ctx: Context = App.ctx): File {
+        val vk = serverVulkan(ctx)
+        return if (gpu && vk.exists()) vk else server(ctx)
+    }
+
     fun finetune(ctx: Context = App.ctx): File = File(dir(ctx), "libllamafinetune.so")
 
     fun quantize(ctx: Context = App.ctx): File = File(dir(ctx), "libllamaquantize.so")

@@ -25,10 +25,24 @@ object Engine {
 
     fun bin(name: String): File = File(binDir, if (isWin) "$name.exe" else name)
 
-    /** Linux 发行包同时带 CPU 与 Vulkan 两个 llama-server，GPU 开关决定用哪个 */
+    /**
+     * GPU 二进制优先级：CUDA（NVIDIA 容器）> Vulkan（Linux x64 发行包）> CPU。
+     * 打包时把对应后端放到 bin/ 下即可，开关只决定用不用。
+     */
     fun serverBin(gpu: Boolean): File {
+        if (!gpu) return bin("llama-server")
+        val cuda = bin("llama-server-cuda")
+        if (cuda.exists()) return cuda
         val vk = bin("llama-server-vulkan")
-        return if (gpu && vk.exists()) vk else bin("llama-server")
+        if (vk.exists()) return vk
+        return bin("llama-server")
+    }
+
+    /** 当前 GPU 后端名：cuda / vulkan / cpu，给 `/v1/models` 与日志用 */
+    fun gpuBackend(): String = when (serverBin(true).name) {
+        bin("llama-server-cuda").name -> "cuda"
+        bin("llama-server-vulkan").name -> "vulkan"
+        else -> "cpu"
     }
 
     internal val http = OkHttpClient.Builder()
@@ -73,7 +87,7 @@ object Engine {
     /** 当前 llama-server 是否带 GPU 后端（Vulkan/CUDA） */
     fun gpuAvailable(): Boolean {
         gpuProbe?.let { return it }
-        val exe = bin("llama-server-vulkan").takeIf { it.exists() } ?: bin("llama-server")
+        val exe = serverBin(true).takeIf { it.exists() } ?: bin("llama-server")
         val ok = if (!exe.exists()) {
             false
         } else {

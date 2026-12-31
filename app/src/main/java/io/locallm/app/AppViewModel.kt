@@ -73,8 +73,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
-    val server = ServerManager.state
-    val serverLog = ServerManager.log
+    val instances = ServerManager.instances
+    val serverLog get() = ServerManager::logOf
     val train = TrainManager.state
 
     init {
@@ -175,44 +175,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun useModel(file: File) {
         ModelStore.setActive(file)
         _active.value = file
-        if (server.value.running) {
-            ServerManager.stop()
-            toast("已切换模型，服务已停止，请重新启动")
-        } else {
-            toast("已选择 ${file.name}")
-        }
+        toast("已选择 ${file.name}")
     }
 
     fun deleteModel(file: File) {
-        if (server.value.running) ServerManager.stop()
+        ServerManager.instances.value.filter { it.model == file }.forEach { ServerManager.remove(it.id) }
         ModelStore.delete(file)
         refreshModels()
     }
 
-    // ---------------- 服务 ----------------
+    // ---------------- 服务（多实例） ----------------
 
-    fun startServer() {
-        val model = _active.value ?: run {
-            toast("请先选择或下载一个模型")
-            return
-        }
+    /** 为模型添加一个服务实例：自定义端口、GPU 开关 */
+    fun addInstance(model: File, port: Int, gpu: Boolean): String {
+        val inst = ServerManager.add(model, port, gpu)
         EngineService.start(getApplication())
-        ServerManager.start(model, mmproj = ModelStore.mmprojFor(model))
+        return inst.id
     }
 
-    fun stopServer() {
-        ServerManager.stop()
+    fun startInstance(id: String) {
+        EngineService.start(getApplication())
+        ServerManager.start(id)
+    }
+
+    fun stopInstance(id: String) {
+        ServerManager.stop(id)
+        if (!ServerManager.anyRunning) EngineService.stop(getApplication())
+    }
+
+    fun removeInstance(id: String) {
+        ServerManager.remove(id)
+        if (!ServerManager.anyRunning) EngineService.stop(getApplication())
+    }
+
+    fun stopAllServers() {
+        ServerManager.stopAll()
         EngineService.stop(getApplication())
     }
 
+    fun instanceLog(id: String): String = ServerManager.logOf(id)
+
+    fun gpuAvailable(): Boolean = ServerManager.gpuAvailable()
+
     private suspend fun ensureServer(): Boolean {
-        if (server.value.running) return true
+        if (ServerManager.anyRunning) return true
         val model = _active.value ?: return false
+        val inst = ServerManager.instances.value.firstOrNull { it.model == model }
+            ?: ServerManager.add(model, 8080, ServerManager.gpuAvailable())
         EngineService.start(getApplication())
-        ServerManager.start(model, mmproj = ModelStore.mmprojFor(model))
+        ServerManager.start(inst.id)
         var waited = 0
         while (waited < 180_000) {
-            when (server.value.phase) {
+            when (ServerManager.instances.value.firstOrNull { it.id == inst.id }?.phase) {
                 ServerManager.Phase.RUNNING -> return true
                 ServerManager.Phase.ERROR, ServerManager.Phase.STOPPED -> return false
                 else -> {
@@ -500,7 +514,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             toast("请输入至少一个 http(s) 链接")
             return
         }
-        ServerManager.stop()
+        ServerManager.stopAll()
         EngineService.stop(getApplication())
         TrainManager.start(base, urls, epochs, ctxSize)
     }

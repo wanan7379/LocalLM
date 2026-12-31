@@ -1,6 +1,6 @@
 # LocalLM
 
-在自己设备上跑的本地大模型，兼容 OpenAI 接口，支持「给几个链接就自动训练」。当前提供 **Android** 与 **Windows** 两个可用版本，版本号统一为 **0.6.0**。
+在自己设备上跑的本地大模型，兼容 OpenAI 接口，支持「给几个链接就自动训练」。当前提供 **Android** 与 **Windows** 两个可用版本，版本号统一为 **0.7.0**。
 
 内核统一使用 [llama.cpp](https://github.com/ggml-org/llama.cpp)，语音转写使用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)，所以各平台推理质量一致，差别只在壳与加速后端。
 
@@ -13,6 +13,9 @@
 | 本地推理 | GGUF 模型完全跑在设备上，零网络依赖，流式输出 |
 | OpenAI 兼容 | `http://127.0.0.1:8080/v1`：`/chat/completions`、`/completions`、`/models`、`/embeddings`、`/audio/transcriptions` |
 | 局域网共享 | 绑定 `0.0.0.0` + `--api-key` 鉴权，同网段设备可直接调用 |
+| 多实例服务 | 每个模型一个进程、各自端口与 GPU 开关，可同时对外提供多个模型 |
+| 服务保活 | Android 前台服务 + CPU 唤醒锁；桌面端关闭窗口前进程常驻 |
+| GPU 开关 | 实例级 `-ngl 99`；需要 Vulkan/CUDA 版内核，CPU 版会自动提示不可用 |
 | URL 训练 | 粘贴链接 → 抓取清洗 → 生成问答语料 → 端上微调 → 自动切换新模型 |
 | 多模态 | 图片（SmolVLM 系列）、视频（本地抽 4 帧，不依赖 ffmpeg）、语音（Voxtral-Mini-3B） |
 | 语音转写 | 内置 whisper-cli，配 `ggml-tiny/base/small`（75–466 MB）即可离线转写 |
@@ -38,8 +41,8 @@ GPU 加速：llama.cpp 支持 CUDA / Vulkan / Metal，本项目当前发行包�
 
 到 [Releases](https://github.com/wanan7379/LocalLM/releases) 下载对应产物：
 
-- **Android**：`LocalLM-0.6.0-arm64-debug.apk`，`adb install -r` 或直接点击安装（允许未知来源）
-- **Windows**：`LocalLM-0.6.0-win64.zip`，解压后双击「启动 LocalLM.bat」，无需安装 Java
+- **Android**：`LocalLM-0.7.0-arm64-debug.apk`，`adb install -r` 或直接点击安装（允许未知来源）
+- **Windows**：`LocalLM-0.7.0-win64.zip`（免安装）或 `LocalLM-0.7.0-win64.msi`（安装到 Program Files 并创建快捷方式），均自带 JRE
 
 签名自 0.3.0 起固定，之后的版本可直接覆盖安装；0.2.0 及更早需先卸载。
 
@@ -236,10 +239,21 @@ scripts/                 原生库与 Windows 构建脚本
 
 ---
 
+## 打包 MSI
+
+```bash
+python3 scripts/gen-wxs.py dist/LocalLM-0.7.0-win64.msi   # 生成 wxs
+wixl -o dist/LocalLM-0.7.0-win64.msi dist/locallm.wxs      # Linux 上直接出 MSI
+```
+
+Windows 上也可以改用 WiX Toolset v3 的 `candle` + `light`，wxs 由同一脚本生成。
+
 ## 已知限制
 
 - Android 仅 arm64-v8a；x86 模拟器无法运行
-- 桌面端当前只有 CPU 后端，GPU 需自行替换二进制
+- 桌面端当前只有 CPU 后端，GPU 需自行替换二进制（开关已就位，编好 Vulkan/CUDA 版后即生效）
+- 多实例目前 Android 端已支持；Windows 端已支持自定义端口、简化模型名与 GPU 开关，多实例待补齐
+- MSI 由 wixl 生成，`Platform` 属性被忽略，实际按 x64 目录安装
 - 训练只支持全参微调（llama-finetune），不支持 LoRA
 - 服务是单进程单模型，切换模型需重启服务
 - 语音大模型（Voxtral）在 8 GB 手机上大概率内存不足，建议用 whisper 小模型做转写

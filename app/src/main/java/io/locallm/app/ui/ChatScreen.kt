@@ -92,7 +92,7 @@ import java.util.Locale
 fun ChatScreen(vm: AppViewModel) {
     val messages by vm.chat.collectAsStateWithLifecycle()
     val busy by vm.busyChat.collectAsStateWithLifecycle()
-    val server by vm.server.collectAsStateWithLifecycle()
+    val server by vm.instances.collectAsStateWithLifecycle()
     val active by vm.active.collectAsStateWithLifecycle()
     val models by vm.models.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
@@ -182,10 +182,13 @@ fun ChatScreen(vm: AppViewModel) {
             Column(Modifier.weight(1f)) {
                 Text("对话", style = MaterialTheme.typography.titleLarge)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                    when (server.phase) {
-                        ServerManager.Phase.RUNNING -> Pill("在线")
-                        ServerManager.Phase.STARTING -> Pill("启动中", MaterialTheme.colorScheme.tertiary)
-                        ServerManager.Phase.ERROR -> Pill("异常", MaterialTheme.colorScheme.error)
+                    val running = server.count { it.running }
+                    when {
+                        running > 0 -> Pill("在线 · $running")
+                        server.any { it.phase == ServerManager.Phase.STARTING } ->
+                            Pill("启动中", MaterialTheme.colorScheme.tertiary)
+                        server.any { it.phase == ServerManager.Phase.ERROR } ->
+                            Pill("异常", MaterialTheme.colorScheme.error)
                         else -> Pill("未启动", MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

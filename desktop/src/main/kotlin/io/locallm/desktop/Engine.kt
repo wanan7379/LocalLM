@@ -35,6 +35,13 @@ object Engine {
 
     private var proc: Process? = null
 
+    fun shortName(file: File): String {
+        val base = file.name.removeSuffix(".gguf")
+        val drop = Regex("^(q[0-9].*|f16|f32|bf16|iq[0-9].*|ud-.*|q8_0|q4_k_m|q5_k_m|q6_k)$", RegexOption.IGNORE_CASE)
+        val parts = base.split('-').filter { it.isNotBlank() && !drop.matches(it) }
+        return parts.joinToString("-").lowercase().take(32).ifBlank { base.lowercase().take(32) }
+    }
+
     fun models(): List<File> =
         modelsDir.listFiles { f -> f.isFile && f.name.endsWith(".gguf") }
             ?.sortedByDescending { it.lastModified() }
@@ -52,6 +59,8 @@ object Engine {
         threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 12),
         lan: Boolean = false,
         key: String = "",
+        alias: String = "",
+        gpu: Boolean = false,
         onLog: (String) -> Unit,
         onExit: (Int) -> Unit,
     ) {
@@ -66,11 +75,13 @@ object Engine {
             add(exe.absolutePath)
             add("--model"); add(model.absolutePath)
             mmproj?.let { add("--mmproj"); add(it.absolutePath) }
+            if (alias.isNotBlank()) { add("--alias"); add(alias) }
             add("--host"); add(if (lan) "0.0.0.0" else "127.0.0.1")
             add("--port"); add(port.toString())
             if (key.isNotBlank()) { add("--api-key"); add(key) }
             add("--ctx-size"); add(ctxSize.toString())
             add("--threads"); add(threads.toString())
+            add("-ngl"); add(if (gpu) "99" else "0")
             add("--jinja")
         }
         val pb = ProcessBuilder(args).directory(root).redirectErrorStream(true)

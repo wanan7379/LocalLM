@@ -6,20 +6,27 @@ import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,14 +52,18 @@ import io.locallm.app.engine.ServerManager
 
 @Composable
 fun ServeScreen(vm: AppViewModel) {
-    val state by vm.server.collectAsStateWithLifecycle()
-    val log by vm.serverLog.collectAsStateWithLifecycle()
-    val active by vm.active.collectAsStateWithLifecycle()
+    val instances by vm.instances.collectAsStateWithLifecycle()
+    val models by vm.models.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
 
     var lan by remember { mutableStateOf(ServerManager.lanEnabled()) }
     var key by remember { mutableStateOf(ServerManager.apiKey()) }
-    val lanUrl = state.lanUrl ?: ServerManager.lanIp()?.let { "http://$it:${state.port}/v1" }
+    var portText by remember { mutableStateOf("8080") }
+    var gpu by remember { mutableStateOf(false) }
+    var pickedModel by remember { mutableStateOf(models.firstOrNull()) }
+    var showModels by remember { mutableStateOf(false) }
+    val gpuOk = remember { vm.gpuAvailable() }
+    val running = instances.count { it.running }
 
     val copy: (String) -> Unit = { v ->
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -62,12 +74,14 @@ fun ServeScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             "本地服务",
-            if (lan) "局域网内共享，OpenAI 兼容接口" else "在本机提供 OpenAI 兼容接口",
+            "每个模型一个实例，可自定义端口；共 ${instances.size} 个实例",
             trailing = {
-                when (state.phase) {
-                    ServerManager.Phase.RUNNING -> Pill("运行中")
-                    ServerManager.Phase.STARTING -> Pill("启动中", MaterialTheme.colorScheme.tertiary)
-                    ServerManager.Phase.ERROR -> Pill("异常", MaterialTheme.colorScheme.error)
+                when {
+                    running > 0 -> Pill("运行中 · $running")
+                    instances.any { it.phase == ServerManager.Phase.STARTING } ->
+                        Pill("启动中", MaterialTheme.colorScheme.tertiary)
+                    instances.any { it.phase == ServerManager.Phase.ERROR } ->
+                        Pill("异常", MaterialTheme.colorScheme.error)
                     else -> Pill("已停止", MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
@@ -77,43 +91,136 @@ fun ServeScreen(vm: AppViewModel) {
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
-            SectionCard(title = "服务地址") {
+            SectionCard(title = "新增服务") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.weight(1f)
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    OutlinedButton(
+                        onClick = { showModels = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
                         Text(
-                            ServerManager.baseUrl,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary,
+                            pickedModel?.let { ServerManager.shortName(it.file) } ?: "选择模型",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("baseUrl", ServerManager.baseUrl))
-                            vm.toast("已复制地址")
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                    ) { Text("复制") }
+                    DropdownMenu(expanded = showModels, onDismissRequest = { showModels = false }) {
+                        if (models.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("还没有模型，先去「模型」页下载") },
+                                onClick = { showModels = false },
+                            )
+                        }
+                        models.forEach { m ->
+                            DropdownMenuItem(
+                                text = { Text(ServerManager.shortName(m.file)) },
+                                onClick = { pickedModel = m; showModels = false },
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    "模型：${state.modelName ?: active?.name ?: "未选择"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("端口（默认 8080，被占用会自动 +1）") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(12.dp),
+                    maxLines = 1,
                 )
-                state.message?.let {
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("GPU 加速（-ngl 99）", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (gpuOk) "已检测到 GPU 后端" else "当前内核为 CPU 版，开关不会生效；需要 Vulkan 版二进制",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (gpuOk) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = gpu, onCheckedChange = { gpu = it }, enabled = gpuOk)
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        val m = pickedModel ?: run {
+                            vm.toast("请选择模型")
+                            return@Button
+                        }
+                        val p = portText.toIntOrNull() ?: 8080
+                        val id = vm.addInstance(m.file, p, gpu)
+                        vm.startInstance(id)
+                    },
+                    enabled = models.isNotEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.height(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("添加并启动")
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            SectionCard(title = "服务实例 · ${instances.size}") {
+                if (instances.isEmpty()) {
                     Text(
-                        it,
+                        "还没有实例。上面选模型、填端口，点「添加并启动」。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 2.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                instances.forEach { inst ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                inst.alias,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                "端口 ${inst.port} · ${if (inst.gpu) "GPU" else "CPU"} · " +
+                                    when (inst.phase) {
+                                        ServerManager.Phase.RUNNING -> "运行中"
+                                        ServerManager.Phase.STARTING -> "启动中"
+                                        ServerManager.Phase.ERROR -> inst.message ?: "异常"
+                                        else -> "已停止"
+                                    },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when (inst.phase) {
+                                    ServerManager.Phase.RUNNING -> MaterialTheme.colorScheme.primary
+                                    ServerManager.Phase.ERROR -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        if (inst.phase == ServerManager.Phase.RUNNING ||
+                            inst.phase == ServerManager.Phase.STARTING
+                        ) {
+                            OutlinedButton(
+                                onClick = { vm.stopInstance(inst.id) },
+                                shape = RoundedCornerShape(10.dp),
+                            ) { Text("停止") }
+                        } else {
+                            OutlinedButton(
+                                onClick = { vm.startInstance(inst.id) },
+                                shape = RoundedCornerShape(10.dp),
+                            ) { Text("启动") }
+                        }
+                        IconButton(onClick = { vm.removeInstance(inst.id) }) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "移除实例",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -124,8 +231,7 @@ fun ServeScreen(vm: AppViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text("允许局域网访问", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            if (lan) "已绑定 0.0.0.0，同一 Wi-Fi 下的设备可用下方地址"
-                            else "仅本机 127.0.0.1 可访问，别人连不上",
+                            if (lan) "绑定 0.0.0.0，同网段设备可访问" else "仅本机 127.0.0.1 可访问",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -138,7 +244,6 @@ fun ServeScreen(vm: AppViewModel) {
                         },
                     )
                 }
-
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = key,
@@ -177,27 +282,19 @@ fun ServeScreen(vm: AppViewModel) {
                         shape = RoundedCornerShape(10.dp),
                     ) { Text("清空") }
                 }
-
                 if (lan) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            lanUrl ?: "未获取到局域网 IP（请连 Wi-Fi 或开热点）",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedButton(
-                            onClick = { lanUrl?.let(copy) },
-                            enabled = lanUrl != null,
-                            shape = RoundedCornerShape(10.dp),
-                        ) { Text("复制") }
-                    }
+                    val ip = ServerManager.lanIp()
+                    Text(
+                        ip?.let { "局域网：http://$it:${instances.firstOrNull()?.port ?: 8080}/v1" }
+                            ?: "未获取到局域网 IP（请连 Wi-Fi 或开热点）",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
                 }
-
                 Text(
-                    "主机与密钥的改动要重启服务才生效。密钥请只发给信任的人，HTTP 明文传输，别直接暴露到公网。",
+                    "主机与密钥的改动要重启实例才生效。密钥只发给信任的人；明文 HTTP，别直接暴露公网。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
@@ -211,6 +308,7 @@ fun ServeScreen(vm: AppViewModel) {
                 Endpoint("POST", "/v1/chat/completions")
                 Endpoint("POST", "/v1/completions")
                 Endpoint("POST", "/v1/embeddings")
+                Endpoint("POST", "/v1/audio/transcriptions")
             }
 
             Spacer(Modifier.height(12.dp))
@@ -219,10 +317,13 @@ fun ServeScreen(vm: AppViewModel) {
                 SelectionContainer {
                     Text(
                         buildString {
-                            append("curl ${if (lan) lanUrl ?: ServerManager.baseUrl else ServerManager.baseUrl}/chat/completions \\\n")
+                            val port = instances.firstOrNull()?.port ?: 8080
+                            val host = if (lan) ServerManager.lanIp() ?: "127.0.0.1" else "127.0.0.1"
+                            val alias = instances.firstOrNull()?.alias ?: "local"
+                            append("curl http://$host:$port/v1/chat/completions \\\n")
                             append("  -H \"Content-Type: application/json\"")
                             if (key.isNotBlank()) append(" \\\n  -H \"Authorization: Bearer $key\"")
-                            append(" \\\n  -d '{\"model\":\"local\",")
+                            append(" \\\n  -d '{\"model\":\"$alias\",")
                             append("\"messages\":[{\"role\":\"user\",")
                             append("\"content\":\"你好\"}]}'\n")
                         },
@@ -238,8 +339,23 @@ fun ServeScreen(vm: AppViewModel) {
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-            LogBox(log, Modifier.height(200.dp))
+            instances.firstOrNull { it.running }?.let { inst ->
+                Spacer(Modifier.height(12.dp))
+                SectionCard(title = "日志 · ${inst.alias}") {
+                    Text(
+                        vm.instanceLog(inst.id).takeLast(4000).ifBlank { "暂无输出" },
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
         }
 
@@ -249,17 +365,11 @@ fun ServeScreen(vm: AppViewModel) {
         ) {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    onClick = { vm.startServer() },
-                    enabled = state.phase == ServerManager.Phase.STOPPED || state.phase == ServerManager.Phase.ERROR,
+                    onClick = { vm.stopAllServers() },
+                    enabled = instances.isNotEmpty(),
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
-                ) { Text("启动服务") }
-                OutlinedButton(
-                    onClick = { vm.stopServer() },
-                    enabled = state.phase != ServerManager.Phase.STOPPED,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                ) { Text("停止") }
+                ) { Text("全部停止") }
             }
         }
     }

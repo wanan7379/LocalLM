@@ -117,6 +117,8 @@ fun main() = application {
     val serverLog = remember { mutableStateListOf<String>() }
     var lan by remember { mutableStateOf(false) }
     var apiKey by remember { mutableStateOf("") }
+    var portText by remember { mutableStateOf("8080") }
+    var gpu by remember { mutableStateOf(false) }
 
     var dlText by remember { mutableStateOf<String?>(null) }
     var urls by remember { mutableStateOf("") }
@@ -193,7 +195,7 @@ fun main() = application {
             Engine.stopServer()
             exitApplication()
         },
-        title = "LocalLM 0.6.0 · 本地模型",
+        title = "LocalLM 0.7.0 · 本地模型",
     ) {
         MaterialTheme(colorScheme = Scheme) {
             Surface(Modifier.fillMaxSize(), color = Bg) {
@@ -214,7 +216,7 @@ fun main() = application {
                             modifier = Modifier.padding(start = 20.dp, bottom = 4.dp),
                         )
                         Text(
-                            "版本 0.6.0 · 设备内推理",
+                            "版本 0.7.0 · 设备内推理",
                             style = MaterialTheme.typography.bodySmall,
                             color = Dim,
                             modifier = Modifier.padding(start = 20.dp, bottom = 18.dp),
@@ -310,6 +312,10 @@ fun main() = application {
                                 onLan = { lan = it },
                                 apiKey = apiKey,
                                 onApiKey = { apiKey = it },
+                                portText = portText,
+                                onPort = { portText = it },
+                                gpu = gpu,
+                                onGpu = { gpu = it },
                                 onGenerate = { apiKey = generateKey() },
                                 onStart = {
                                     val m = active
@@ -318,8 +324,11 @@ fun main() = application {
                                     } else {
                                         serverPhase = "启动中"
                                         serverLog.clear()
+                                        Engine.port = portText.toIntOrNull() ?: 8080
                                         Engine.startServer(
                                             m,
+                                            alias = Engine.shortName(m),
+                                            gpu = gpu,
                                             ctxSize = 4096,
                                             threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 12),
                                             lan = lan,
@@ -604,6 +613,10 @@ private fun ColumnScope.ServePane(
     onLan: (Boolean) -> Unit,
     apiKey: String,
     onApiKey: (String) -> Unit,
+    portText: String,
+    onPort: (String) -> Unit,
+    gpu: Boolean,
+    onGpu: (Boolean) -> Unit,
     onGenerate: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
@@ -636,6 +649,35 @@ private fun ColumnScope.ServePane(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        Spacer(Modifier.height(12.dp))
+        CardBox("运行参数") {
+            OutlinedTextField(
+                value = portText,
+                onValueChange = { onPort(it.filter { c -> c.isDigit() }.take(5)) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("端口") },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                shape = RoundedCornerShape(12.dp),
+                maxLines = 1,
+            )
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("GPU 加速（-ngl 99）", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "需要 Vulkan/CUDA 版 llama-server.exe；当前为 CPU 版时不生效",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Dim,
+                    )
+                }
+                Switch(checked = gpu, onCheckedChange = onGpu)
+            }
+            Text(
+                "改动端口后需重启服务；模型名会简化为 " + (Engine.models().firstOrNull()?.let { Engine.shortName(it) } ?: "local"),
+                style = MaterialTheme.typography.bodySmall,
+                color = Dim,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
         Spacer(Modifier.height(12.dp))
         CardBox("访问控制") {

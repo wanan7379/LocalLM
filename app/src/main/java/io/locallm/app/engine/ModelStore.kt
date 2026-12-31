@@ -1,0 +1,126 @@
+package io.locallm.app.engine
+
+import android.net.Uri
+import io.locallm.app.App
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+data class ModelInfo(val file: File) {
+    val name: String get() = file.name
+    val sizeMb: Long get() = file.length() / (1024 * 1024)
+    val sizeLabel: String
+        get() = if (sizeMb >= 1024) String.format("%.2f GB", sizeMb / 1024.0) else "$sizeMb MB"
+}
+
+object ModelStore {
+
+    private const val PREF = "locallm"
+    private const val KEY_ACTIVE = "active_model"
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    fun dir(): File = File(App.ctx.filesDir, "models").apply { mkdirs() }
+
+    fun cacheDir(): File = File(App.ctx.cacheDir, "work").apply { mkdirs() }
+
+    fun list(): List<ModelInfo> =
+        dir().listFiles { f -> f.isFile && f.name.endsWith(".gguf") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { ModelInfo(it) }
+            ?: emptyList()
+
+    fun activePath(): String? = App.ctx.getSharedPreferences(PREF, 0).getString(KEY_ACTIVE, null)
+
+    fun active(): File? {
+        val p = activePath() ?: return null
+        val f = File(p)
+        return if (f.exists()) f else null
+    }
+
+    fun setActive(file: File) {
+        App.ctx.getSharedPreferences(PREF, 0).edit().putString(KEY_ACTIVE, file.absolutePath).apply()
+    }
+
+    fun delete(file: File) {
+        if (activePath() == file.absolutePath) {
+            App.ctx.getSharedPreferences(PREF, 0).edit().remove(KEY_ACTIVE).apply()
+        }
+        file.delete()
+    }
+
+    /** 从系统文件选择器导入 gguf */
+    fun import(uri: Uri, onProgress: (Long, Long) -> Unit): File {
+        val name = queryName(uri) ?: "imported-${System.currentTimeMillis()}.gguf"
+        val target = uniqueFile(name)
+        App.ctx.contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "无法读取所选文件" }
+            target.outputStream().use { out ->
+                val buf = ByteArray(1 shl 16)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    total += n
+                    onProgress(total, -1L)
+                }
+            }
+        }
+        return target
+    }
+
+    /** 通过 URL 下载模型（支持断点无关的简单直连下载） */
+    fun download(url: String, onProgress: (Long, Long) -> Unit): File {
+        val req = Request.Builder().url(url).header("User-Agent", "LocalLM/0.1").build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("下载失败 HTTP ${resp.code}")
+            val total = resp.body?.contentLength() ?: -1L
+            val name = url.substringBefore('?').substringAfterLast('/')
+                .ifBlank { "model-${System.currentTimeMillis()}.gguf" }
+                .let { if (it.endsWith(".gguf")) it else "$it.gguf" }
+            val target = uniqueFile(name)
+            val part = File(target.parentFile, target.name + ".part")
+            resp.body!!.byteStream().use { input ->
+                part.outputStream().use { out ->
+                    val buf = ByteArray(1 shl 16)
+                    var got = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        got += n
+                        onProgress(got, total)
+                    }
+                }
+            }
+            part.renameTo(target)
+            return target
+        }
+    }
+
+    private fun uniqueFile(name: String): File {
+        var f = File(dir(), name)
+        var i = 1
+        while (f.exists()) {
+            f = File(dir(), "${name.substringBeforeLast(".gguf")}-$i.gguf")
+            i++
+        }
+        return f
+    }
+
+    private fun queryName(uri: Uri): String? {
+        val cursor = App.ctx.contentResolver.query(uri, null, null, null, null) ?: return null
+        cursor.use {
+            val idx = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && it.moveToFirst()) return it.getString(idx)
+        }
+        return null
+    }
+}

@@ -1,0 +1,20 @@
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+.cxx/
+
+# 原生源码与中间产物
+.vendor/
+desktop/bin/
+desktop/models/
+
+# 产物（走 GitHub Release 分发）
+dist/
+*.apk
+*.gguf
+*.part

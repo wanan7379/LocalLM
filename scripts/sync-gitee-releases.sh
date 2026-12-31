@@ -4,6 +4,11 @@
 #   GH_TOKEN=xxx GITEE_TOKEN=xxx ./scripts/sync-gitee-releases.sh --all
 #   GH_TOKEN=xxx GITEE_TOKEN=xxx ./scripts/sync-gitee-releases.sh -t v0.9.6
 #   ./scripts/sync-gitee-releases.sh --all --dry-run
+#   GH_TOKEN=xxx GITEE_TOKEN=xxx ./scripts/sync-gitee-releases.sh --all --relatest
+#
+# 注意 Gitee 的 /releases/latest 取“最后创建”的发行版（创建时间，PATCH 不改变顺序），
+# 所以脚本按 tag 由旧到新创建，让最新版最后落地；若 latest 仍指错（历史遗留），
+# 加 --relatest 会删掉最新版的发行版再重建一次。
 #
 # Gitee 的两条硬限制决定了镜像策略：
 # - 单附件 ≤ 100 MB：Windows/macOS/x64 Linux 安装包、CUDA 加速包都超限，只在说明里给 GitHub 链接
@@ -20,6 +25,8 @@ MAX_BYTES=$((100 * 1024 * 1024 - 1024 * 1024))   # 100 MiB 上限留 1 MiB 余�
 TAG=""
 ALL=0
 DRY=0
+RELATEST=0
+NEWEST=""
 ASSETS="latest"
 
 say() { printf '\033[1;32m[LocalLM]\033[0m %s\n' "$*"; }
@@ -32,6 +39,7 @@ usage() {
   -t, --tag <vX.Y.Z>   只同步某个 tag
       --all            同步全部 release
       --assets <策略>   latest（默认，只给最新版传附件）/ all / none
+      --relatest        重建最新版发行版，修正 Gitee 的 latest 指向
       --dry-run        只打印计划，不写 Gitee
   -h, --help           显示帮助
 环境变量: GH_TOKEN（GitHub 令牌，可选但有更高 API 速率）、GITEE_TOKEN（必填）
@@ -43,6 +51,7 @@ while [ $# -gt 0 ]; do
     -t|--tag) TAG="${2:?缺少 tag}"; shift 2 ;;
     --all) ALL=1; shift ;;
     --assets) ASSETS="${2:?缺少策略}"; shift 2 ;;
+    --relatest) RELATEST=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "未知参数: $1" ;;
@@ -206,11 +215,31 @@ rels = [r for r in json.load(open(sys.argv[1])) if not r.get("draft")]
 for r in rels:
     print(r["tag_name"])
 PY
-  newest="$(head -1 "$TMP/tags.txt")"
+  NEWEST="$(head -1 "$TMP/tags.txt")"
+  # 由旧到新创建：Gitee 的 latest 取最后创建的发行版，这样最新版最后落地
+  awk '{a[NR]=$0} END {for (i = NR; i > 0; i--) print a[i]}' "$TMP/tags.txt" > "$TMP/tags.rev"
   while read -r t; do
     [ -z "$t" ] && continue
-    [ "$t" = "$newest" ] && sync_one "$t" 1 || sync_one "$t" 0
-  done < "$TMP/tags.txt"
+    [ "$t" = "$NEWEST" ] && sync_one "$t" 1 || sync_one "$t" 0
+  done < "$TMP/tags.rev"
+fi
+
+if [ "$DRY" != "1" ] && [ -n "$NEWEST" ]; then
+  cur="$(gcurl "$GITEE_API/releases/latest?access_token=${GITEE_TOKEN:-}" 2>/dev/null | jget tag_name || true)"
+  if [ "$cur" != "$NEWEST" ]; then
+    if [ "$RELATEST" = "1" ]; then
+      say "修正 latest：删除并重建 $NEWEST（当前指向 $cur）"
+      gid="$(gcurl "$GITEE_API/releases/tags/$NEWEST?access_token=$GITEE_TOKEN" 2>/dev/null | jget id || true)"
+      if [ -n "$gid" ]; then
+        gcurl -X DELETE "$GITEE_API/releases/$gid?access_token=$GITEE_TOKEN" >/dev/null || warn "删除失败"
+      fi
+      sleep 2
+      sync_one "$NEWEST" 1
+    else
+      warn "Gitee latest 当前指向 $cur，不是 $NEWEST（各端备用更新源会拿错版本）"
+      warn "加 --relatest 重跑可修正：删掉最新版发行版再重建，让它的创建时间最新"
+    fi
+  fi
 fi
 
 [ "$DRY" = "1" ] || say "同步结束：https://gitee.com/$GITEE_OWNER/$GITEE_REPO_NAME/releases"

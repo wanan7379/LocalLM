@@ -18,6 +18,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Repo = "wanan7379/LocalLM"
+# 国内镜像：GitHub 不通时自动改用 Gitee（也可 $env:LOCALLM_MIRROR="gitee" 强制）
+$GiteeRepo = "wanan7379/LocalLM"
 
 function Say($msg) { Write-Host "[LocalLM] $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "[LocalLM] $msg" -ForegroundColor Yellow }
@@ -35,10 +37,29 @@ function Get-ReleaseAsset([string]$suffix) {
         $api = "https://api.github.com/repos/$Repo/releases/tags/v$Version"
     }
     Say "查询版本信息…"
-    $release = Invoke-RestMethod -Uri $api -Headers @{ "User-Agent" = "LocalLM-Installer" }
-    $asset = $release.assets | Where-Object { $_.name -like "*$suffix" } | Select-Object -First 1
-    if (-not $asset) { Die "该版本里找不到 $suffix 产物" }
-    return $asset
+    try {
+        if ($env:LOCALLM_MIRROR -eq "gitee") { throw "forced mirror" }
+        $release = Invoke-RestMethod -Uri $api -Headers @{ "User-Agent" = "LocalLM-Installer" }
+        $asset = $release.assets | Where-Object { $_.name -like "*$suffix" } | Select-Object -First 1
+        if (-not $asset) { Die "该版本里找不到 $suffix 产物" }
+        return $asset
+    } catch {
+        Warn "GitHub 不可用，改用 Gitee 镜像"
+        $gApi = if ($Version -eq "latest") {
+            "https://gitee.com/api/v5/repos/$GiteeRepo/releases/latest"
+        } else {
+            "https://gitee.com/api/v5/repos/$GiteeRepo/releases/tags/v$Version"
+        }
+        $gRel = Invoke-RestMethod -Uri $gApi -Headers @{ "User-Agent" = "LocalLM-Installer" }
+        $tag = $gRel.tag_name
+        if (-not $tag) { $tag = "v$Version" }
+        $ver = $tag.TrimStart('v', 'V')
+        $name = "LocalLM-$ver$suffix"
+        return [pscustomobject]@{
+            name = $name
+            browser_download_url = "https://gitee.com/$GiteeRepo/releases/download/$tag/$name"
+        }
+    }
 }
 
 function Download([string]$url, [string]$out) {

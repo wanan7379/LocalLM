@@ -19,7 +19,7 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * 用 GitHub Releases 做自动更新：
+ * 用 Releases 做自动更新（GitHub 为主，Gitee 国内镜像备用）：
  * 1. 查最新 release 的 tag，和当前 versionName 比较
  * 2. 下载 release 里的 .apk 资产（带进度）
  * 3. 走 FileProvider 拉起系统安装器
@@ -29,6 +29,10 @@ object UpdateManager {
     private const val REPO = "wanan7379/LocalLM"
     private const val API = "https://api.github.com/repos/$REPO/releases/latest"
     private const val PAGE = "https://github.com/$REPO/releases/latest"
+    /** 国内镜像：GitHub 不通时改走 Gitee（tag / 资产名保持一致） */
+    private const val GITEE_REPO = "wanan7379/LocalLM"
+    private const val GITEE_API = "https://gitee.com/api/v5/repos/$GITEE_REPO/releases/latest"
+    private const val GITEE_PAGE = "https://gitee.com/$GITEE_REPO/releases/latest"
 
     enum class Phase { IDLE, CHECKING, LATEST, AVAILABLE, DOWNLOADING, READY, ERROR }
 
@@ -38,6 +42,7 @@ object UpdateManager {
         val notes: String,
         val page: String,
         val apk: String?,
+        val mirror: Boolean = false,
     )
 
     data class State(
@@ -65,43 +70,54 @@ object UpdateManager {
         _state.value = State(Phase.CHECKING)
         Thread({
             try {
-                val req = Request.Builder()
-                    .url(API)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "LocalLM/${BuildConfig.VERSION_NAME}")
-                    .build()
-                http.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                    val obj = JSONObject(resp.body!!.string())
-                    val tag = obj.optString("tag_name").ifBlank { "v0.0.0" }
-                    val version = tag.removePrefix("v").removePrefix("V").trim()
-                    var apk: String? = null
-                    val assets: JSONArray = obj.optJSONArray("assets") ?: JSONArray()
-                    for (i in 0 until assets.length()) {
-                        val a = assets.optJSONObject(i) ?: continue
-                        val name = a.optString("name")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            apk = a.optString("browser_download_url")
-                            break
-                        }
-                    }
-                    val release = Release(
-                        tag = tag,
-                        version = version,
-                        notes = obj.optString("body", "").take(800),
-                        page = obj.optString("html_url", PAGE),
-                        apk = apk,
-                    )
-                    _state.value = if (newer(version, BuildConfig.VERSION_NAME)) {
-                        State(Phase.AVAILABLE, release)
-                    } else {
-                        State(Phase.LATEST, release)
-                    }
+                // GitHub 优先，失败（超时 / 403 / 限流）自动切到 Gitee 镜像
+                val release = runCatching { fetch(API, mirror = false) }
+                    .getOrElse { fetch(GITEE_API, mirror = true) }
+                _state.value = if (newer(release.version, BuildConfig.VERSION_NAME)) {
+                    State(Phase.AVAILABLE, release)
+                } else {
+                    State(Phase.LATEST, release)
                 }
             } catch (e: Exception) {
                 _state.value = State(Phase.ERROR, message = "检查失败：${e.message ?: e.javaClass.simpleName}")
             }
         }, "update-check").apply { isDaemon = true }.start()
+    }
+
+    /** 拉一个 release；Gitee 的资产列表可能为空，用固定文件名拼下载地址 */
+    private fun fetch(api: String, mirror: Boolean): Release {
+        val req = Request.Builder()
+            .url(api)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "LocalLM/${BuildConfig.VERSION_NAME}")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val obj = JSONObject(resp.body!!.string())
+            val tag = obj.optString("tag_name").ifBlank { "v0.0.0" }
+            val version = tag.removePrefix("v").removePrefix("V").trim()
+            var apk: String? = null
+            val assets: JSONArray = obj.optJSONArray("assets") ?: JSONArray()
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                val name = a.optString("name")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apk = a.optString("browser_download_url")
+                    break
+                }
+            }
+            if (apk.isNullOrBlank() && mirror && tag.isNotBlank()) {
+                apk = "https://gitee.com/$GITEE_REPO/releases/download/$tag/LocalLM-$version-arm64-debug.apk"
+            }
+            return Release(
+                tag = tag,
+                version = version,
+                notes = obj.optString("body", "").take(800),
+                page = obj.optString("html_url", if (mirror) GITEE_PAGE else PAGE),
+                apk = apk,
+                mirror = mirror,
+            )
+        }
     }
 
     /** 已下载就直接装，否则先下载 */

@@ -441,11 +441,14 @@ object Engine {
         null
     }
 
-    // ---------------- 自动更新（GitHub Releases） ----------------
+    // ---------------- 自动更新（GitHub Releases，Gitee 镜像备用） ----------------
 
     const val VERSION = "0.9.4"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
+    /** 国内镜像：GitHub 不通时改走 Gitee，tag 与资产名保持一致 */
+    private const val GITEE_REPO = "wanan7379/LocalLM"
+    const val GITEE_RELEASES = "https://gitee.com/$GITEE_REPO/releases/latest"
 
     data class UpdateInfo(
         val tag: String,
@@ -454,33 +457,53 @@ object Engine {
         val page: String,
         val asset: String?,
         val assetName: String?,
+        val mirror: Boolean = false,
     )
 
     fun checkUpdate(): Result<UpdateInfo> = runCatching {
+        runCatching {
+            fetchUpdate("https://api.github.com/repos/$REPO/releases/latest", mirror = false)
+        }.getOrElse {
+            fetchUpdate("https://gitee.com/api/v5/repos/$GITEE_REPO/releases/latest", mirror = true)
+        }
+    }
+
+    private fun fetchUpdate(api: String, mirror: Boolean): UpdateInfo {
         val req = Request.Builder()
-            .url("https://api.github.com/repos/$REPO/releases/latest")
+            .url(api)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "LocalLM/$VERSION")
             .build()
-        http.newCall(req).execute().use { resp ->
+        return http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val obj = JSONObject(resp.body!!.string())
             val tag = obj.optString("tag_name").ifBlank { "v0.0.0" }
+            val version = tag.removePrefix("v").removePrefix("V")
             val urls = LinkedHashMap<String, String>()
             val assets = obj.optJSONArray("assets") ?: JSONArray()
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
                 urls[a.optString("name")] = a.optString("browser_download_url")
             }
-            val picked = urls.entries.firstOrNull { it.key.endsWith(".msi", true) }
+            var picked = urls.entries.firstOrNull { it.key.endsWith(".msi", true) }
                 ?: urls.entries.firstOrNull { it.key.endsWith(".zip", true) }
+            // Gitee 可能把附件放在别处：按固定命名直接拼下载地址
+            if (picked == null && mirror && version.isNotBlank()) {
+                val name = if (isWin) "LocalLM-$version-win64.zip"
+                else "LocalLM-$version-macos-${if (System.getProperty("os.arch").contains("aarch64")) "arm64" else "x64"}.dmg"
+                picked = java.util.AbstractMap.SimpleEntry(
+                    name,
+                    "https://gitee.com/$GITEE_REPO/releases/download/$tag/$name",
+                )
+            }
             UpdateInfo(
                 tag = tag,
-                version = tag.removePrefix("v").removePrefix("V"),
+                version = version,
                 notes = obj.optString("body", "").take(500),
-                page = obj.optString("html_url", RELEASES),
+                page = obj.optString("html_url", if (mirror) GITEE_RELEASES else RELEASES),
                 asset = picked?.value,
                 assetName = picked?.key,
+                mirror = mirror,
             )
         }
     }

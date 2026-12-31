@@ -9,6 +9,7 @@
 set -euo pipefail
 
 REPO="wanan7379/LocalLM"
+GITEE_REPO="wanan7379/LocalLM"
 VERSION="${LOCALLM_VERSION:-latest}"
 FROM=""
 DRY=0
@@ -81,13 +82,32 @@ release_url() {
   fi
 }
 
-# latest 版本不知道文件全名，从 GitHub API 里按后缀挑一个下载地址
+# Gitee 镜像的最新 tag（GitHub 不通时用）
+gitee_tag() {
+  curl -fsSL --max-time 20 "https://gitee.com/api/v5/repos/$GITEE_REPO/releases/latest" 2>/dev/null |
+    tr ',' '\n' | grep -o '"tag_name":"[^"]*"' | head -1 | cut -d'"' -f4
+}
+
+# latest 版本不知道文件全名，从 GitHub API 里按后缀挑一个下载地址；
+# GitHub 不可用（超时 / 403 / 限流）时改用 Gitee 镜像的固定下载地址
 latest_asset() {
   local suffix="$1"
-  local json
-  json="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")" ||
-    die "查询最新版本失败（网络或 API 限流）"
-  echo "$json" | tr ',' '\n' | grep -o 'https://[^"]*'"$suffix"'"' | head -1
+  if [ "${LOCALLM_MIRROR:-}" != "gitee" ]; then
+    local json url
+    json="$(curl -fsSL --max-time 20 "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true)"
+    if [ -n "$json" ]; then
+      url="$(echo "$json" | tr ',' '\n' | grep -o 'https://[^"]*'"$suffix"'"' | head -1)"
+      if [ -n "$url" ]; then
+        echo "$url"
+        return
+      fi
+    fi
+    warn "GitHub 不可用，改用 Gitee 镜像"
+  fi
+  local tag
+  tag="$(gitee_tag)"
+  [ -n "$tag" ] || die "GitHub 与 Gitee 都查不到最新版本，请用 --from 指定本地安装包"
+  echo "https://gitee.com/$GITEE_REPO/releases/download/$tag/LocalLM-${tag#v}$suffix"
 }
 
 # 返回 "下载地址|文件名"
@@ -100,7 +120,11 @@ asset_for() {
     echo "$url|$(basename "$url")"
   else
     local name="$prefix-$ext"
-    echo "$(release_url "$name")|$name"
+    if [ "${LOCALLM_MIRROR:-}" = "gitee" ]; then
+      echo "https://gitee.com/$GITEE_REPO/releases/download/v$VERSION/$name|$name"
+    else
+      echo "$(release_url "$name")|$name"
+    fi
   fi
 }
 

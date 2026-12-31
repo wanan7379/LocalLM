@@ -1,0 +1,219 @@
+package io.locallm.desktop
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+data class Turn(val role: String, val content: String)
+
+/** 进程与 HTTP 封装：Windows/Linux/macOS 共用（只换 bin/ 下的可执行文件） */
+object Engine {
+
+    val root: File = File(System.getProperty("locallm.home") ?: System.getProperty("user.dir"))
+    val binDir: File = File(root, "bin").apply { mkdirs() }
+    val modelsDir: File = File(root, "models").apply { mkdirs() }
+    val logsDir: File = File(root, "logs").apply { mkdirs() }
+
+    val isWin: Boolean = System.getProperty("os.name").lowercase().contains("win")
+
+    fun bin(name: String): File = File(binDir, if (isWin) "$name.exe" else name)
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    var port: Int = 8080
+    var apiKey: String = ""
+
+    val baseUrl: String get() = "http://127.0.0.1:$port/v1"
+
+    private var proc: Process? = null
+
+    fun models(): List<File> =
+        modelsDir.listFiles { f -> f.isFile && f.name.endsWith(".gguf") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+
+    fun whisperModels(): List<File> =
+        modelsDir.listFiles { f -> f.isFile && f.name.endsWith(".bin") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+
+    fun startServer(
+        model: File,
+        mmproj: File? = null,
+        ctxSize: Int = 4096,
+        threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 12),
+        lan: Boolean = false,
+        key: String = "",
+        onLog: (String) -> Unit,
+        onExit: (Int) -> Unit,
+    ) {
+        stopServer()
+        apiKey = key
+        val exe = bin("llama-server")
+        if (!exe.exists()) {
+            onLog("找不到 ${exe.absolutePath}")
+            return
+        }
+        val args = buildList {
+            add(exe.absolutePath)
+            add("--model"); add(model.absolutePath)
+            mmproj?.let { add("--mmproj"); add(it.absolutePath) }
+            add("--host"); add(if (lan) "0.0.0.0" else "127.0.0.1")
+            add("--port"); add(port.toString())
+            if (key.isNotBlank()) { add("--api-key"); add(key) }
+            add("--ctx-size"); add(ctxSize.toString())
+            add("--threads"); add(threads.toString())
+            add("--jinja")
+        }
+        val pb = ProcessBuilder(args).directory(root).redirectErrorStream(true)
+        val p = pb.start()
+        proc = p
+        Thread {
+            p.inputStream.bufferedReader().forEachLine { onLog(it) }
+            onExit(p.waitFor())
+        }.apply { isDaemon = true }.start()
+    }
+
+    fun stopServer() {
+        proc?.let { p ->
+            try {
+                p.destroy()
+                if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly()
+            } catch (_: Exception) {
+            }
+        }
+        proc = null
+    }
+
+    fun healthy(): Boolean = try {
+        val req = Request.Builder().url("http://127.0.0.1:$port/health").build()
+        http.newCall(req).execute().use { it.isSuccessful }
+    } catch (_: Exception) {
+        false
+    }
+
+    fun download(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
+        val req = Request.Builder().url(url).header("User-Agent", "LocalLM/0.6").build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val total = resp.body?.contentLength() ?: -1
+            val part = File(dest.parentFile, dest.name + ".part")
+            part.outputStream().use { out ->
+                resp.body!!.byteStream().use { input ->
+                    val buf = ByteArray(1 shl 20)
+                    var got = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        got += n
+                        onProgress(got, total)
+                    }
+                }
+            }
+            part.renameTo(dest)
+        }
+    }
+
+    /** 流式对话，块内阻塞；回调在调用线程触发 */
+    fun chat(
+        turns: List<Turn>,
+        onReasoning: (String) -> Unit,
+        onText: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        val msgs = JSONArray()
+        turns.forEach { msgs.put(JSONObject().put("role", it.role).put("content", it.content)) }
+        val body = JSONObject()
+            .put("model", "local")
+            .put("messages", msgs)
+            .put("stream", true)
+            .toString()
+        val builder = Request.Builder()
+            .url("$baseUrl/chat/completions")
+            .post(body.toRequestBody("application/json".toMediaType()))
+        if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
+        try {
+            http.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    onError("HTTP ${resp.code}: ${resp.body?.string()?.take(200)}")
+                    return
+                }
+                val reader = resp.body!!.charStream().buffered()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val payload = line.removePrefix("data:").trim()
+                    if (payload == "[DONE]") break
+                    val obj = runCatching { JSONObject(payload) }.getOrNull() ?: continue
+                    val delta = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: continue
+                    delta.optString("reasoning_content").takeIf { it.isNotBlank() }?.let(onReasoning)
+                    delta.optString("content").takeIf { it.isNotBlank() && it != "null" }?.let(onText)
+                }
+            }
+        } catch (e: Exception) {
+            onError(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** llama-finetune 微调，返回退出码 */
+    fun finetune(
+        base: File,
+        corpus: File,
+        out: File,
+        threads: Int,
+        onLog: (String) -> Unit,
+    ): Int {
+        val exe = bin("llama-finetune")
+        if (!exe.exists()) {
+            onLog("找不到 ${exe.absolutePath}（该平台未内置训练器）")
+            return -1
+        }
+        val args = listOf(
+            exe.absolutePath,
+            "--model-base", base.absolutePath,
+            "--train-data", corpus.absolutePath,
+            "--output-file", out.absolutePath,
+            "--threads", threads.toString(),
+            "--ctx-size", "512",
+            "--epochs", "1",
+        )
+        onLog("执行：${args.joinToString(" ")}")
+        val p = ProcessBuilder(args).directory(root).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().forEachLine { onLog(it) }
+        return p.waitFor()
+    }
+
+    /** whisper 转写（wav），返回文本 */
+    fun transcribe(wav: File, lang: String = "zh"): String {
+        val exe = bin("whisper-cli")
+        val model = whisperModels().firstOrNull() ?: error("未下载 whisper 模型")
+        require(exe.exists()) { "未内置 whisper-cli" }
+        val args = listOf(
+            exe.absolutePath, "-m", model.absolutePath, "-f", wav.absolutePath,
+            "-l", lang, "-nt", "-np", "-t", "4",
+        )
+        val p = ProcessBuilder(args).directory(root).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        return out.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    fun lanIp(): String? = try {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<java.net.Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+            ?.hostAddress
+    } catch (_: Exception) {
+        null
+    }
+}

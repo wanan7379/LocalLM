@@ -8,10 +8,13 @@ local.properties
 captures/
 .cxx/
 
-# 原生源码与中间产物
+# 原生源码、工具链与中间产物（仅本地，勿提交）
 .vendor/
+.toolchain/
 desktop/bin/
 desktop/models/
+desktop/logs/
+*.log
 
 # 产物（走 GitHub Release 分发）
 dist/

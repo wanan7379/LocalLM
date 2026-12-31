@@ -4,6 +4,8 @@ export interface ChatMessage {
   role: string;
   content: string;
   reasoning_content?: string;
+  /** data URL 形式的图片（data:image/jpeg;base64,...），按多模态格式随消息发出 */
+  images?: string[];
 }
 
 export interface ChatReply {
@@ -38,13 +40,23 @@ class ThinkingArgs {
 
 class ChatBody {
   model: string = 'local';
-  messages: ChatMessage[] = [];
+  messages: object[] = [];
   stream: boolean = false;
   temperature: number = 0.7;
   max_tokens: number = 768;
   chat_template_kwargs: ThinkingArgs = new ThinkingArgs();
   reasoning_format: string = 'deepseek';
   web_search: boolean = false;
+}
+
+interface ImageUrl {
+  url: string;
+}
+
+interface ContentPart {
+  type: string;
+  text?: string;
+  image_url?: ImageUrl;
 }
 
 /** OpenAI 兼容接口的最小封装（/models 与 /chat/completions） */
@@ -79,6 +91,29 @@ export class ChatApi {
     }
   }
 
+  /** 气泡展示文本：只有图片没有文字时给个占位 */
+  static bubbleText(m: ChatMessage): string {
+    const imgs: number = (m.images ?? []).length;
+    if (m.content.length > 0) {
+      return m.content;
+    }
+    return imgs > 0 ? `（${imgs} 张图片）` : '';
+  }
+
+  /** 有图片的用户消息转成多模态 content 数组，其余保持纯文本 */
+  private static encode(m: ChatMessage): object {
+    const imgs: string[] = m.images ?? [];
+    if (m.role !== 'user' || imgs.length === 0) {
+      return { role: m.role, content: m.content };
+    }
+    const parts: ContentPart[] = imgs.map((u: string) => {
+      const p: ContentPart = { type: 'image_url', image_url: { url: u } };
+      return p;
+    });
+    parts.push({ type: 'text', text: m.content.length > 0 ? m.content : '这张图里有什么？' });
+    return { role: m.role, content: parts };
+  }
+
   static async chat(
     baseUrl: string,
     key: string,
@@ -90,7 +125,7 @@ export class ChatApi {
     try {
       const payload = new ChatBody();
       payload.model = model;
-      payload.messages = messages;
+      payload.messages = messages.map((m: ChatMessage) => ChatApi.encode(m));
       payload.web_search = webSearch;
       const res = await req.request(`${baseUrl}/chat/completions`, {
         method: http.RequestMethod.POST,

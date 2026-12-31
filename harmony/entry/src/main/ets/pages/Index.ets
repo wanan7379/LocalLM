@@ -1,5 +1,8 @@
 import { ChatApi, ChatMessage } from '../common/ChatApi';
 import { Config } from '../common/Config';
+import photoAccessHelper from '@ohos.file.photoAccessHelper';
+import fs from '@ohos.file.fs';
+import util from '@ohos.util';
 
 /**
  * 对话页：设置服务地址后即可与 LocalLM 的统一入口网关对话。
@@ -16,6 +19,8 @@ struct Index {
   @State model: string = Config.model;
   @State status: string = '未连接';
   @State webSearch: boolean = Config.webSearch;
+  /** 待发送图片（data URL），最多 3 张 */
+  @State pendingImages: string[] = [];
   private scroller: Scroller = new Scroller();
 
   async connect(): Promise<void> {
@@ -33,13 +38,48 @@ struct Index {
     }
   }
 
+  /** 相册选图，读成 base64 data URL 随消息发出（走服务端多模态） */
+  async pickImage(): Promise<void> {
+    if (this.pendingImages.length >= 3) {
+      return;
+    }
+    try {
+      const picker = new photoAccessHelper.PhotoViewPicker();
+      const res = await picker.select({
+        MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE,
+        maxSelectNumber: 1,
+      });
+      const uris: string[] = res.photoUris ?? [];
+      if (uris.length === 0) {
+        return;
+      }
+      const uri: string = uris[0];
+      const stat = fs.statSync(uri);
+      if (stat.size > 4 * 1024 * 1024) {
+        this.messages.push({ role: 'assistant', content: '图片超过 4 MB，换一张小一点的' });
+        return;
+      }
+      const file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+      const buf = new ArrayBuffer(stat.size);
+      fs.readSync(file.fd, buf);
+      fs.closeSync(file);
+      const b64 = new util.Base64Helper().encodeToStringSync(new Uint8Array(buf));
+      this.pendingImages.push(`data:image/jpeg;base64,${b64}`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : `${e}`;
+      this.messages.push({ role: 'assistant', content: `选图失败：${msg}` });
+    }
+  }
+
   async send(): Promise<void> {
     const text = this.input.trim();
-    if (text.length === 0 || this.busy) {
+    const imgs: string[] = this.pendingImages.slice();
+    if ((text.length === 0 && imgs.length === 0) || this.busy) {
       return;
     }
     this.input = '';
-    this.messages.push({ role: 'user', content: text });
+    this.pendingImages = [];
+    this.messages.push({ role: 'user', content: text, images: imgs });
     this.busy = true;
     const turns: ChatMessage[] = [
       { role: 'system', content: '你是运行在用户设备上的本地助手，回答简洁准确。' },
@@ -132,7 +172,7 @@ struct Index {
         ForEach(this.messages, (m: ChatMessage, i: number) => {
           ListItem() {
             Row() {
-              Text(m.content)
+              Text(ChatApi.bubbleText(m))
                 .fontSize(m.role === 'reasoning' ? 12 : 14)
                 .fontColor(m.role === 'user' ? '#0F1318' : (m.role === 'reasoning' ? '#8A94A6' : '#E6EAF0'))
                 .padding(10)
@@ -150,7 +190,13 @@ struct Index {
       .padding({ left: 12, right: 12 })
 
       Row({ space: 8 }) {
-        TextInput({ text: this.input, placeholder: '说点什么…' })
+        Button('图片')
+          .height(42)
+          .fontSize(12)
+          .backgroundColor('#1B2027')
+          .fontColor('#9AA4B2')
+          .onClick(() => { this.pickImage(); })
+        TextInput({ text: this.input, placeholder: this.pendingImages.length > 0 ? `已选 ${this.pendingImages.length} 张图片，补充说明…` : '说点什么…' })
           .layoutWeight(1)
           .height(42)
           .fontSize(14)
@@ -161,7 +207,7 @@ struct Index {
         Button(this.busy ? '生成中' : '发送')
           .height(42)
           .fontSize(14)
-          .enabled(!this.busy && this.input.trim().length > 0)
+          .enabled(!this.busy && (this.input.trim().length > 0 || this.pendingImages.length > 0))
           .onClick(() => { this.send(); })
       }
       .padding(12)

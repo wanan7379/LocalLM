@@ -25,7 +25,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: locallm
-          image: locallm:0.9.5
+          image: locallm:0.9.6
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

@@ -13,7 +13,7 @@
 # 首次运行会下载约 1.6 GB 到 .vendor/cuda，之后复用。
 set -euo pipefail
 
-VERSION=${1:-0.9.5}
+VERSION=${1:-0.9.6}
 LLAMA_TAG=${LLAMA_TAG:-b13844}
 ROOT=/workspace
 VENDOR=$ROOT/.vendor

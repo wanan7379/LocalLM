@@ -27,3 +27,6 @@ keystore.properties
 keystore/
 *.jks
 *.keystore
+
+# Kotlin 编译日志
+.kotlin/

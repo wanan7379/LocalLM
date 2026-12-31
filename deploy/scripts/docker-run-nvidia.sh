@@ -7,7 +7,7 @@
 #   ./deploy/scripts/docker-run-nvidia.sh --no-build
 set -euo pipefail
 
-VERSION="${LOCALLM_VERSION:-0.9.4}"
+VERSION="${LOCALLM_VERSION:-0.9.5}"
 NAME="locallm-nvidia"
 PORT="8082"
 IMAGE=""

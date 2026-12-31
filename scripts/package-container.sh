@@ -7,7 +7,7 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-0.9.4}"
+VERSION="${1:-0.9.5}"
 STAGE_ROOT="$REPO_DIR/build/container"
 NAME="locallm-container-$VERSION"
 STAGE="$STAGE_ROOT/$NAME"

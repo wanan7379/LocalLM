@@ -7,7 +7,7 @@
 #   ./deploy/scripts/docker-run-gpu.sh --no-build
 set -euo pipefail
 
-VERSION="${LOCALLM_VERSION:-0.9.4}"
+VERSION="${LOCALLM_VERSION:-0.9.5}"
 NAME="locallm-gpu"
 PORT="8081"
 IMAGE=""

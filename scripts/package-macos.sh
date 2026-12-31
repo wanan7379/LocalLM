@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ARCH=${1:?用法: package-macos.sh <arm64|x64> [版本]}
-VERSION=${2:-0.9.4}
+VERSION=${2:-0.9.5}
 ROOT=/workspace
 VENDOR=$ROOT/.vendor
 REPO=$ROOT/locallm

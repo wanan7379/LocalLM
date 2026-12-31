@@ -12,8 +12,8 @@ services:
     build:
       context: .
       args:
-        VERSION: "0.9.4"
-    image: locallm:0.9.4
+        VERSION: "0.9.5"
+    image: locallm:0.9.5
     container_name: locallm
     restart: unless-stopped
     ports:
@@ -37,8 +37,8 @@ services:
     build:
       context: .
       args:
-        VERSION: "0.9.4"
-    image: locallm:0.9.4
+        VERSION: "0.9.5"
+    image: locallm:0.9.5
     container_name: locallm-gpu
     restart: unless-stopped
     ports:
@@ -61,8 +61,8 @@ services:
       context: .
       dockerfile: Dockerfile.nvidia
       args:
-        VERSION: "0.9.4"
-    image: locallm:0.9.4-cuda
+        VERSION: "0.9.5"
+    image: locallm:0.9.5-cuda
     container_name: locallm-nvidia
     restart: unless-stopped
     ports:

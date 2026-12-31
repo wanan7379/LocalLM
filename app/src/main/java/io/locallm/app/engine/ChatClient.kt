@@ -86,6 +86,7 @@ object ChatClient {
 
         val req = Request.Builder()
             .url("$baseUrl/chat/completions")
+            .withAuth()
             .post(body.toRequestBody(json))
             .build()
 
@@ -123,7 +124,7 @@ object ChatClient {
             .addFormDataPart("model", "local")
             .addFormDataPart("response_format", "json")
             .build()
-        val req = Request.Builder().url("$baseUrl/audio/transcriptions").post(body).build()
+        val req = Request.Builder().url("$baseUrl/audio/transcriptions").withAuth().post(body).build()
         val call = http.newCall(req)
         current = call
         try {
@@ -135,6 +136,11 @@ object ChatClient {
         } finally {
             current = null
         }
+    }
+
+    private fun Request.Builder.withAuth(): Request.Builder {
+        val key = ServerManager.apiKey().trim()
+        return if (key.isBlank()) this else header("Authorization", "Bearer $key")
     }
 
     /** @return (reasoning 增量, content 增量) */

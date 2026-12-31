@@ -23,8 +23,48 @@ object ServerManager {
         val port: Int = 8080,
         val modelName: String? = null,
         val message: String? = null,
+        val lan: Boolean = false,
+        val hasKey: Boolean = false,
+        val lanUrl: String? = null,
     ) {
         val running: Boolean get() = phase == Phase.RUNNING
+    }
+
+    private const val PREF = "server"
+
+    /** 对外提供的 API Key，留空表示不鉴权 */
+    fun apiKey(): String =
+        App.ctx.getSharedPreferences(PREF, 0).getString("api_key", "") ?: ""
+
+    fun setApiKey(key: String) {
+        App.ctx.getSharedPreferences(PREF, 0).edit().putString("api_key", key).apply()
+    }
+
+    fun lanEnabled(): Boolean = App.ctx.getSharedPreferences(PREF, 0).getBoolean("lan", false)
+
+    fun setLan(enabled: Boolean) {
+        App.ctx.getSharedPreferences(PREF, 0).edit().putBoolean("lan", enabled).apply()
+    }
+
+    /** 局域网 IPv4 地址（Wi-Fi / 热点） */
+    fun lanIp(): String? = try {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<java.net.Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+            ?.hostAddress
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 生成一个 sk- 前缀的随机密钥 */
+    fun generateKey(): String {
+        val bytes = ByteArray(24)
+        java.security.SecureRandom().nextBytes(bytes)
+        return "sk-" + android.util.Base64.encodeToString(
+            bytes,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
+        )
     }
 
     private val _state = MutableStateFlow(State())
@@ -45,14 +85,27 @@ object ServerManager {
     fun start(model: File, ctxSize: Int = 2048, threads: Int = defaultThreads(), mmproj: File? = null) {
         if (_state.value.phase == Phase.STARTING || _state.value.phase == Phase.RUNNING) return
         val port = 8080
+        val key = apiKey().trim()
+        val lan = lanEnabled()
         _log.value = ""
-        _state.value = State(Phase.STARTING, port, model.name, "模型加载中…")
+        _state.value = State(
+            phase = Phase.STARTING,
+            port = port,
+            modelName = model.name,
+            message = "模型加载中…",
+            lan = lan,
+            hasKey = key.isNotEmpty(),
+            lanUrl = if (lan) lanIp()?.let { "http://$it:$port/v1" } else null,
+        )
 
         val args = buildList {
             add("-m"); add(model.absolutePath)
             mmproj?.let { add("--mmproj"); add(it.absolutePath) }
-            add("--host"); add("127.0.0.1")
+            add("--host"); add(if (lan) "0.0.0.0" else "127.0.0.1")
             add("--port"); add(port.toString())
+            if (key.isNotEmpty()) {
+                add("--api-key"); add(key)
+            }
             add("-c"); add(ctxSize.toString())
             add("-t"); add(threads.toString())
             add("-ngl"); add("0")

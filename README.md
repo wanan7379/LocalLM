@@ -548,7 +548,9 @@ scripts/                      原生库构建、Windows MSYS2 构建、MSI 与 L
 - Android 仅 `arm64-v8a`，x86 模拟器无法运行
 - Vulkan 版依赖设备/驱动支持 Vulkan 1.1+；老设备会自动回退 CPU，首次加载要编译 shader，冷启动偏慢
 - Linux arm64 包只有 CPU 版；Linux x64 包默认用 Vulkan 版，无可用设备时自动回退
-- Linux / macOS 包在 Ubuntu 24.04 上构建，要求 glibc ≥ 2.39（Debian 13+ / Ubuntu 24.04+ / Fedora 40+）
+- Linux 包在 Ubuntu 24.04 上构建，要求目标系统 glibc ≥ 2.39（Debian 13+ / Ubuntu 24.04+ / Fedora 40+）；
+  macOS 包要求 macOS 11+
+- macOS 包暂不含 `whisper-cli`（上游没有 macOS 预编译），离线语音转写请用 Voxtral 或自行编译
 - Linux / macOS 包未在发行版矩阵上逐一实机验证，遇到启动问题看数据目录下的 `logs/`
 - Windows / Linux / macOS 桌面端仍是单实例；多实例与统一入口网关在 Android 端
 - Android 端多实例受内存限制：同时加载多个 3B 模型会 OOM，建议 1 个大模型或 2 个小模型

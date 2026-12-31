@@ -439,7 +439,13 @@ object Gateway {
                         .put("created", created)
                         .put("owned_by", "locallm")
                         .put("root", inst.model.name)
-                        .put("port", inst.port),
+                        .put("port", inst.port)
+                        .put("locallm", JSONObject()
+                            .put("vision", inst.vision)
+                            .put("gpu", inst.gpu)
+                            .put("ctx", 4096)
+                            .put("reasoning", true)
+                            .put("web_search", true)),
                 )
             }
         return JSONObject().put("object", "list").put("data", arr)
@@ -454,6 +460,12 @@ object Gateway {
             .put("owned_by", "locallm")
             .put("root", inst.model.name)
             .put("port", inst.port)
+            .put("locallm", JSONObject()
+                .put("vision", inst.vision)
+                .put("gpu", inst.gpu)
+                .put("ctx", 4096)
+                .put("reasoning", true)
+                .put("web_search", true))
     }
 
     private fun health(): JSONObject = JSONObject()

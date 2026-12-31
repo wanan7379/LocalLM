@@ -265,7 +265,9 @@ object DesktopGateway {
         MultiServer.running().forEach { inst ->
             arr.put(
                 JSONObject().put("id", inst.alias).put("object", "model").put("created", created)
-                    .put("owned_by", "locallm").put("root", inst.model.name).put("port", inst.port),
+                    .put("owned_by", "locallm").put("root", inst.model.name).put("port", inst.port)
+                    .put("locallm", JSONObject().put("vision", false).put("gpu", inst.gpu)
+                        .put("ctx", 4096).put("reasoning", true).put("web_search", true)),
             )
         }
         return JSONObject().put("object", "list").put("data", arr)

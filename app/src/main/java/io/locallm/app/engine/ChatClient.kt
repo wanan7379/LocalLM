@@ -42,6 +42,14 @@ object ChatClient {
         model: String = "local",
         temperature: Double = 0.7,
         maxTokens: Int = 768,
+        topP: Double = 0.95,
+        topK: Int = 40,
+        minP: Double = 0.05,
+        repeatPenalty: Double = 1.1,
+        presencePenalty: Double = 0.0,
+        frequencyPenalty: Double = 0.0,
+        seed: Int = -1,
+        stop: List<String> = emptyList(),
         webSearch: Boolean = false,
         onReasoning: (String) -> Unit,
         onText: (String) -> Unit,
@@ -84,6 +92,16 @@ object ChatClient {
             .put("stream", true)
             .put("temperature", temperature)
             .put("max_tokens", maxTokens)
+            .put("top_p", topP)
+            .put("top_k", topK)
+            .put("min_p", minP)
+            .put("repeat_penalty", repeatPenalty)
+            .put("presence_penalty", presencePenalty)
+            .put("frequency_penalty", frequencyPenalty)
+            .apply {
+                if (seed >= 0) put("seed", seed)
+                if (stop.isNotEmpty()) put("stop", org.json.JSONArray(stop))
+            }
             // 思考链路：llama.cpp 用 chat_template_kwargs 打开模板里的 enable_thinking，
             // reasoning_format 让  thinking 内容走 reasoning_content 字段；不支持的模型会忽略
             .put("chat_template_kwargs", JSONObject().put("enable_thinking", true))

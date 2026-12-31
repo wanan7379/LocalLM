@@ -127,10 +127,45 @@ fun main() = application {
     var gatewayPortText by remember { mutableStateOf(DesktopGateway.port.toString()) }
     var chatModel by remember { mutableStateOf("") }
     var webSearch by remember { mutableStateOf(WebSearch.enabled) }
+    var windowVisible by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         val ok = withContext(Dispatchers.IO) { Engine.gpuAvailable() }
         gpuOk = ok
         if (ok) gpu = true
+    }
+
+    /** 托盘：关窗不退出，实例继续在后台跑；托盘菜单可重新显示或退出 */
+    LaunchedEffect(Unit) {
+        if (java.awt.SystemTray.isSupported()) {
+            runCatching {
+                val tray = java.awt.SystemTray.getSystemTray()
+                val img = java.awt.image.BufferedImage(18, 18, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+                val g = img.createGraphics()
+                g.setRenderingHint(
+                    java.awt.RenderingHints.KEY_ANTIALIASING,
+                    java.awt.RenderingHints.VALUE_ANTIALIAS_ON,
+                )
+                g.color = java.awt.Color(0x5CC8FF)
+                g.fillRoundRect(0, 0, 18, 18, 7, 7)
+                g.dispose()
+                val icon = java.awt.TrayIcon(img, "LocalLM ${Engine.VERSION}")
+                icon.isImageAutoSize = true
+                val menu = java.awt.PopupMenu()
+                val show = java.awt.MenuItem("显示主界面")
+                show.addActionListener { ui { windowVisible = true } }
+                val quit = java.awt.MenuItem("退出 LocalLM")
+                quit.addActionListener {
+                    MultiServer.shutdown()
+                    exitApplication()
+                }
+                menu.add(show)
+                menu.addSeparator()
+                menu.add(quit)
+                icon.popupMenu = menu
+                icon.addActionListener { ui { windowVisible = true } }
+                tray.add(icon)
+            }.onFailure { Engine.appLog("E", "托盘初始化失败：${it.message}") }
+        }
     }
 
     var dlText by remember { mutableStateOf<String?>(null) }
@@ -217,9 +252,15 @@ fun main() = application {
     }
 
     Window(
+        visible = windowVisible,
         onCloseRequest = {
-            MultiServer.shutdown()
-            exitApplication()
+            // 有实例在跑就隐藏到托盘，服务继续在后台运行；没有实例才真正退出
+            if (MultiServer.instances.isNotEmpty()) {
+                windowVisible = false
+            } else {
+                MultiServer.shutdown()
+                exitApplication()
+            }
         },
         title = "LocalLM ${Engine.VERSION} · 本地模型",
     ) {

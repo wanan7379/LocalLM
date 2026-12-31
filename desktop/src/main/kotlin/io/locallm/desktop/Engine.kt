@@ -21,6 +21,7 @@ object Engine {
     val logsDir: File = File(root, "logs").apply { mkdirs() }
 
     val isWin: Boolean = System.getProperty("os.name").lowercase().contains("win")
+    val isMac: Boolean = System.getProperty("os.name").lowercase().contains("mac")
 
     fun bin(name: String): File = File(binDir, if (isWin) "$name.exe" else name)
 
@@ -222,6 +223,16 @@ object Engine {
         turns: List<Turn>,
         model: String = "local",
         url: String = baseUrl,
+        temperature: Double = 0.7,
+        maxTokens: Int = 768,
+        topP: Double = 0.95,
+        topK: Int = 40,
+        minP: Double = 0.05,
+        repeatPenalty: Double = 1.1,
+        presencePenalty: Double = 0.0,
+        frequencyPenalty: Double = 0.0,
+        seed: Int = -1,
+        stop: List<String> = emptyList(),
         onReasoning: (String) -> Unit,
         onText: (String) -> Unit,
         onError: (String) -> Unit,
@@ -232,8 +243,18 @@ object Engine {
             .put("model", model)
             .put("messages", msgs)
             .put("stream", true)
-            .put("temperature", 0.7)
-            .put("max_tokens", 768)
+            .put("temperature", temperature)
+            .put("max_tokens", maxTokens)
+            .put("top_p", topP)
+            .put("top_k", topK)
+            .put("min_p", minP)
+            .put("repeat_penalty", repeatPenalty)
+            .put("presence_penalty", presencePenalty)
+            .put("frequency_penalty", frequencyPenalty)
+            .apply {
+                if (seed >= 0) put("seed", seed)
+                if (stop.isNotEmpty()) put("stop", JSONArray(stop))
+            }
             // 与 Android 端一致：显式打开模板思考开关，思考内容走 reasoning_content
             .put("chat_template_kwargs", JSONObject().put("enable_thinking", true))
             .put("reasoning_format", "deepseek")
@@ -296,8 +317,8 @@ object Engine {
     /** whisper 转写（wav），返回文本；stdout 是结果，stderr 是日志，必须分开读 */
     fun transcribe(wav: File, lang: String = "zh"): String {
         val exe = bin("whisper-cli")
-        if (!exe.exists()) {
-            // macOS 包没有 whisper-cli：改用运行中的音频模型（Voxtral 等）走 /v1/chat/completions
+        // macOS 包按设计不带 whisper-cli：统一用 Voxtral 这类音频模型转写
+        if (isMac || !exe.exists()) {
             return transcribeViaModel(wav)
         }
         val model = whisperModels().firstOrNull() ?: error("未下载 whisper 模型")
@@ -408,7 +429,7 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases） ----------------
 
-    const val VERSION = "0.9.1"
+    const val VERSION = "0.9.2"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
 

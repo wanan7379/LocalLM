@@ -9,6 +9,7 @@
 用法与真 llama-server 一致：llama-server.py --model x.gguf --alias a --port 8081 [--api-key k]
 """
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -23,6 +24,8 @@ PORT = int(arg("--port", "8081"))
 ALIAS = arg("--alias", "local")
 API_KEY = arg("--api-key", "")
 MODEL = arg("--model", "")
+# 每个实例单独一个文件，免得两个进程同时写；测试用它断言网关到底发了几轮检索规划
+LOG = os.environ.get("FAKE_LOG", "")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -75,6 +78,30 @@ class Handler(BaseHTTPRequestHandler):
             "path": self.path,
             "stream": body.get("stream"),
         }
+        msgs = body.get("messages") or []
+        first = str((msgs[0] or {}).get("content", "")) if msgs else ""
+        planning = "检索规划" in first and body.get("stream") is not True
+        if LOG:
+            with open(f"{LOG}.{PORT}", "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "planning": planning,
+                    "stream": body.get("stream"),
+                    "max_tokens": body.get("max_tokens"),
+                    "thinking": body.get("chat_template_kwargs"),
+                    "search_keys": [k for k in body if "search" in k.lower()],
+                    "roles": [(m or {}).get("role") for m in msgs],
+                }, ensure_ascii=False) + "\n")
+        if planning:
+            # 检索规划：只回一个检索词数组，网关据此去搜索
+            self._json(200, {
+                "model": ALIAS,
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant",
+                    "content": "[\"LocalLM 边想边搜 测试\"]",
+                    "reasoning_content": "",
+                }}],
+            })
+            return
         if body.get("stream"):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

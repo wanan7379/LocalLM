@@ -111,8 +111,14 @@ def main():
     check("Android 网关 401 鉴权", "invalid api key" in agw)
     check("桌面网关注入思考链路", 'put("reasoning_format", "deepseek")' in gw)
     check("Android 网关注入思考链路", 'put("reasoning_format", "deepseek")' in agw)
-    check("桌面网关处理 web_search", 'remove("web_search")' in gw)
-    check("Android 网关处理 web_search", 'remove("web_search")' in agw)
+    check("桌面网关处理 web_search", 'searchKeys.forEach { obj.remove(it) }' in gw)
+    check("Android 网关处理 web_search", 'searchKeys.forEach { obj.remove(it) }' in agw)
+    check("桌面网关支持边想边搜", "fun thinkSearch(" in gw and "fun planQueries(" in gw)
+    check("Android 网关支持边想边搜", "fun thinkSearch(" in agw and "fun planQueries(" in agw)
+    check("桌面网关回 X-LocalLM-Search 头", "X-LocalLM-Search" in gw)
+    check("Android 网关回 X-LocalLM-Search 头", "X-LocalLM-Search" in agw)
+    check("桌面 /v1/models 声明检索方式", '"web_search_modes"' in gw)
+    check("Android /v1/models 声明检索方式", '"web_search_modes"' in agw)
     check("桌面网关 model_not_found 在 error 内", 'code = "model_not_found"' in gw)
     check("Android 网关 model_not_found 在 error 内", 'put("code", "model_not_found")' in agw)
 
@@ -129,14 +135,19 @@ def main():
         check(f"{label} 有对话参数存储", exists(rel), rel)
         text = read(rel) if exists(rel) else ""
         for key in ("temperature", "max_tokens", "top_p", "top_k", "min_p",
-                    "repeat_penalty", "seed", "thinking", "web_search"):
+                    "repeat_penalty", "seed", "thinking", "web_search",
+                    "web_search_mode", "web_search_rounds", "web_search_results"):
             check(f"{label} 参数含 {key}", key in text, rel)
     d_engine = read("desktop/src/main/kotlin/io/locallm/desktop/Engine.kt")
     a_client = read("app/src/main/java/io/locallm/app/engine/ChatClient.kt")
     check("桌面 chat 请求带思考开关", "put(\"enable_thinking\", thinking)" in d_engine, "Engine.kt")
     check("Android chat 请求带思考开关", "put(\"enable_thinking\", thinking)" in a_client, "ChatClient.kt")
-    check("桌面 chat 请求带 web_search", 'if (webSearch) put("web_search", true)' in d_engine, "Engine.kt")
-    check("Android chat 请求带 web_search", 'if (webSearch) put("web_search", true)' in a_client, "ChatClient.kt")
+    for label, text, rel in (("桌面", d_engine, "Engine.kt"), ("Android", a_client, "ChatClient.kt")):
+        check(f"{label} chat 请求带 web_search", 'put("web_search", true)' in text, rel)
+        check(f"{label} chat 请求带检索方式与轮数",
+              'put("web_search_mode", searchMode)' in text
+              and 'put("web_search_rounds", searchRounds)' in text
+              and 'put("web_search_results", searchResults)' in text, rel)
     d_main = read("desktop/src/main/kotlin/io/locallm/desktop/Main.kt")
     a_chat = read("app/src/main/java/io/locallm/app/ui/ChatScreen.kt")
     a_vm = read("app/src/main/java/io/locallm/app/AppViewModel.kt")
@@ -246,7 +257,10 @@ def main():
     check("iOS 录音走 16k wav（whisper 能解）",
           "16000" in ios_content or "16_000" in ios_content, "检查录音采样率")
     check("iOS 用 PhotosPicker（免相册权限）", "PhotosPicker" in ios_content)
-    check("iOS 有对话参数模型", "struct ChatOptions" in ios_api and "thinking" in ios_api, "ChatApi.swift")
+    check("iOS 对话参数模型", "struct ChatOptions" in ios_api and "thinking" in ios_api, "ChatApi.swift")
+    check("iOS 有检索方式与轮数",
+          "searchMode" in ios_api and "searchRounds" in ios_api and "web_search_mode" in ios_api,
+          "ChatApi.swift")
     check("iOS 拉取链路日志", "static func logs(" in ios_api and "/logs" in ios_api, "ChatApi.swift")
     check("iOS 过滤 mmproj / .bin", "mmproj-" in ios_api and ".bin" in ios_api, "ChatApi.swift")
     check("iOS 设置页有连接方式选择",
@@ -277,6 +291,9 @@ def main():
     check("鸿蒙 base64 编码有导入", "@ohos.util" in h_index)
     check("鸿蒙默认端口 8080", "8080" in read("harmony/entry/src/main/ets/common/Config.ets"))
     check("鸿蒙有对话参数模型", "class ChatOptions" in h_api and "temperature" in h_api, "ChatApi.ets")
+    check("鸿蒙有检索方式与轮数",
+          "searchMode" in h_api and "web_search_mode" in h_api and "searchRounds" in h_index,
+          "ChatApi.ets")
     check("鸿蒙拉取链路日志", "static async logs(" in h_api and "/logs" in h_api, "ChatApi.ets")
     check("鸿蒙过滤 mmproj / .bin", "mmproj-" in h_api and ".bin" in h_api, "ChatApi.ets")
     check("鸿蒙设置页有参数与日志",

@@ -158,6 +158,7 @@ def main():
         "LOCALLM_MODELS": "alpha=fake-alpha-0.5b-q4_k_m.gguf,beta=fake-beta-f32.gguf",
         "LOCALLM_CTX": "2048",
         "WHISPER_LOG": str(whisper_log),
+        "FAKE_LOG": str(work / "fake.log"),
     })
     log = open(work / "server.out", "wb")
     proc = subprocess.Popen(
@@ -205,6 +206,9 @@ def main():
               json.dumps(by_id.get("alpha", {}), ensure_ascii=False)[:200])
         check("/v1/models 声明思考与搜索",
               all(by_id[a]["locallm"].get("reasoning") and by_id[a]["locallm"].get("web_search") for a in ids))
+        check("/v1/models 声明检索方式",
+              all(by_id[a]["locallm"].get("web_search_modes") == ["pre", "think"] for a in ids),
+              json.dumps(by_id[ids[0]]["locallm"], ensure_ascii=False)[:300])
         check("实例端口各不相同", len({d.get("port") for d in data}) == 2, str([d.get("port") for d in data]))
         alpha_meta = by_id.get("alpha", {}).get("locallm", {})
         beta_meta = by_id.get("beta", {}).get("locallm", {})
@@ -274,6 +278,41 @@ def main():
         plain = chat(port, "alpha")
         check("不带 web_search 时不注入 system", len(echo_of(plain["text"]).get("messages") or []) == 1,
               str(echo_of(plain["text"]).get("messages"))[:200])
+
+        print("== 边想边搜（think）")
+        th = chat(port, "alpha", extra={
+            "web_search": True,
+            "web_search_mode": "think",
+            "web_search_rounds": 3,
+            "web_search_results": 2,
+        })
+        eth = echo_of(th["text"])
+        check("think 模式仍返回 200", th["status"] == 200, th["text"][:200])
+        check("think 参数不转发给模型", not eth.get("web_search_variants"),
+              str(eth.get("web_search_variants")))
+        hdr = th["headers"].get("X-LocalLM-Search") or ""
+        check("think 模式带 X-LocalLM-Search 头", hdr.startswith("mode=think"), hdr or str(th["headers"]))
+        check("响应头带轮数/检索词数/字数",
+              all(k in hdr for k in ("rounds=", "queries=", "chars=")), hdr)
+        rows = []
+        for p in sorted(work.glob("fake.log.*")):
+            rows += [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+        plans = [r for r in rows if r.get("planning")]
+        check("think 模式触发检索规划", len(plans) >= 1,
+              json.dumps(rows[-3:], ensure_ascii=False)[:300])
+        if plans:
+            check("检索规划关思考且短输出",
+                  (plans[-1].get("thinking") or {}).get("enable_thinking") is False
+                  and plans[-1].get("max_tokens") == 120,
+                  json.dumps(plans[-1], ensure_ascii=False)[:300])
+            check("检索规划请求也剥掉了搜索字段", plans[-1].get("search_keys") == [],
+                  json.dumps(plans[-1], ensure_ascii=False)[:300])
+        pre = chat(port, "alpha", extra={"web_search": True})
+        phdr = pre["headers"].get("X-LocalLM-Search") or ""
+        check("默认 pre 模式标 mode=pre", phdr.startswith("mode=pre"), phdr or str(pre["headers"]))
+        edge = chat(port, "alpha", extra={"web_search": True, "web_search_mode": "think",
+                                         "web_search_rounds": 99, "web_search_results": 99})
+        check("轮数/条数越界不报错（夹到上限）", edge["status"] == 200, edge["text"][:200])
 
         print("== CORS")
         opt = req(port, "OPTIONS", "/v1/chat/completions", headers={"Origin": "http://x"})

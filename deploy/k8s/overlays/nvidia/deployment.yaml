@@ -26,7 +26,7 @@ spec:
         nvidia.com/gpu.present: "true"
       containers:
         - name: locallm
-          image: locallm:0.10.0-cuda
+          image: locallm:0.10.1-cuda
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

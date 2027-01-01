@@ -2,6 +2,7 @@ import io.locallm.desktop.Corpus;
 import io.locallm.desktop.Engine;
 import io.locallm.desktop.MultiServer;
 import io.locallm.desktop.TrainLog;
+import io.locallm.desktop.TrainOptions;
 import io.locallm.desktop.TrainParams;
 import io.locallm.desktop.TrainProgress;
 import io.locallm.desktop.Trainer;
@@ -167,7 +168,8 @@ public class EngineLogicTest {
         TrainParams.INSTANCE.setSeed(7);
         TrainParams.INSTANCE.setThreads(3);
         java.util.List<String> cmd = Trainer.INSTANCE.args(new File("/x/llama-finetune"),
-                new File("/m/base.gguf"), new File("/d/dataset.txt"), new File("/m/out.gguf"));
+                new File("/m/base.gguf"), new File("/d/dataset.txt"), new File("/m/out.gguf"),
+                TrainParams.INSTANCE.options());
         check("命令带 -m/-f/-o", cmd.contains("-m") && cmd.contains("-f") && cmd.contains("-o"), cmd.toString());
         check("epochs 透传", cmd.get(cmd.indexOf("--epochs") + 1).equals("2"), cmd.toString());
         check("ctx 同时给 -c/-b/-ub", cmd.contains("-c") && cmd.contains("-b") && cmd.contains("-ub"), cmd.toString());
@@ -183,6 +185,18 @@ public class EngineLogicTest {
                 TrainParams.INSTANCE.summary().contains("2 轮")
                         && TrainParams.INSTANCE.summary().contains("adamw"),
                 TrainParams.INSTANCE.summary());
+
+        section("训练：参数快照与越界收回");
+        TrainOptions messy = new TrainOptions(-1, 0, "abc", "SGD", 99999999, -5, 10, 5000);
+        TrainOptions fixed = messy.clamped();
+        eq("轮数收回到 1", 1, fixed.getEpochs());
+        eq("ctx 收回到 128", 128, fixed.getCtxSize());
+        eq("非法学习率回落 1e-4", "1e-4", fixed.getLearningRate());
+        eq("优化器统一小写", "sgd", fixed.getOptimizer());
+        eq("seed 收到上限", 1000000, fixed.getSeed());
+        eq("线程数不为负", 0, fixed.getThreads());
+        eq("分块字符收回到 200", 200, fixed.getChunkChars());
+        eq("每源段数收到上限", 200, fixed.getChunksPerPage());
 
         section("训练：跑通一次假训练器");
         File fake = new File(bin.toFile(), "llama-finetune");
@@ -204,6 +218,7 @@ public class EngineLogicTest {
         java.util.List<TrainProgress> seen = new ArrayList<>();
         File outFile = new File(home.toFile(), "models/trained-test.gguf");
         int code = Trainer.INSTANCE.run(new File("/m/base.gguf"), new File("/d/dataset.txt"), outFile,
+                TrainParams.INSTANCE.options(),
                 line -> {
                     trainLogs.add(line);
                     return kotlin.Unit.INSTANCE;

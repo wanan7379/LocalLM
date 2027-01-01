@@ -5,13 +5,13 @@
 # 不在容器里编译原生库，所以构建只需要 docker 和网络。
 #
 #   ./deploy/scripts/docker-build.sh                  # 当前架构 + 默认版本
-#   ./deploy/scripts/docker-build.sh -v 0.10.0 -t locallm:0.10.0
+#   ./deploy/scripts/docker-build.sh -v 0.10.1 -t locallm:0.10.1
 #   ./deploy/scripts/docker-build.sh --arch arm64     # 交叉构建 arm64（需要 buildx + qemu）
-#   ./deploy/scripts/docker-build.sh --push registry.example.com/locallm:0.10.0
+#   ./deploy/scripts/docker-build.sh --push registry.example.com/locallm:0.10.1
 set -euo pipefail
 
 REPO="wanan7379/LocalLM"
-VERSION="${LOCALLM_VERSION:-0.10.0}"
+VERSION="${LOCALLM_VERSION:-0.10.1}"
 ARCH=""
 TAG=""
 PUSH=""

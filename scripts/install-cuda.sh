@@ -2,7 +2,7 @@
 # 一键安装桌面端 NVIDIA CUDA 加速包（Linux x64）
 #
 #   curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/install-cuda.sh | bash
-#   ./scripts/install-cuda.sh --version 0.9.7
+#   ./scripts/install-cuda.sh --version 0.9.8
 #   ./scripts/install-cuda.sh --dest /opt/LocalLM/bin
 #   LOCALLM_MIRROR=gitee ./scripts/install-cuda.sh      # 强制走 Gitee 镜像
 set -euo pipefail

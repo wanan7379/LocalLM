@@ -1,7 +1,7 @@
 # 一键安装桌面端 NVIDIA CUDA 加速包（Windows x64）
 #
 #   irm https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/install-cuda.ps1 | iex
-#   .\install-cuda.ps1 -Version 0.9.7
+#   .\install-cuda.ps1 -Version 0.9.8
 #   .\install-cuda.ps1 -Dest "C:\Program Files\LocalLM\bin"
 #   $env:LOCALLM_MIRROR = "gitee"; .\install-cuda.ps1
 

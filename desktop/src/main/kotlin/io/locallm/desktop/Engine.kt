@@ -448,7 +448,7 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases，Gitee 镜像备用） ----------------
 
-    const val VERSION = "0.9.7"
+    const val VERSION = "0.9.8"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
     /** 国内镜像：GitHub 不通时改走 Gitee，tag 与资产名保持一致 */

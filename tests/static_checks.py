@@ -188,6 +188,34 @@ def main():
     check("Android 服务页底部常显聚合地址",
           "聚合入口 · http://" in read("app/src/main/java/io/locallm/app/ui/ServeScreen.kt"), "ServeScreen.kt")
 
+    section("桌面端训练")
+    d_train = "desktop/src/main/kotlin/io/locallm/desktop/Train.kt"
+    check("桌面有训练参数与训练器封装", exists(d_train), d_train)
+    d_train_src = read(d_train) if exists(d_train) else ""
+    for key in ("epochs", "ctx_size", "learning_rate", "optimizer", "seed",
+                "chunk_chars", "chunks_per_page", "trainer_path", "quantizer_path"):
+        check(f"训练参数含 {key}", f'"{key}"' in d_train_src, d_train)
+    check("训练器支持自定义路径 + PATH 回退",
+          "private fun locate(" in d_train_src and "PATH" in d_train_src, d_train)
+    check("训练命令行用 llama-finetune 参数",
+          '"-m", base.absolutePath' in d_train_src and '"-opt"' in d_train_src
+          and '"-val-split"' in d_train_src, d_train)
+    check("进度解析 data=/loss=",
+          "data=(\\d+)/(\\d+)" in d_train_src and "loss=([\\d.]+)" in d_train_src, d_train)
+    check("支持把量化基座转 F32", "fun toF32(" in d_train_src and "F32" in d_train_src, d_train)
+    check("训练可取消", "fun stop()" in d_train_src and "destroy()" in d_train_src, d_train)
+
+    d_corpus = read("desktop/src/main/kotlin/io/locallm/desktop/Corpus.kt")
+    check("语料支持本地文件", "fun readFiles(" in d_corpus, "Corpus.kt")
+    check("语料支持链接抓取", "fun crawl(" in d_corpus, "Corpus.kt")
+    check("语料按字符切段并去重", "fun chunks(" in d_corpus and "seen" in d_corpus, "Corpus.kt")
+    check("语料是问答格式", "问：《" in d_corpus and "答：" in d_corpus, "Corpus.kt")
+    check("语料太少直接报错", "训练语料太少" in d_corpus, "Corpus.kt")
+    check("桌面训练页有进度/参数/停止",
+          "TrainProgressBar" in d_main and "开始训练" in d_main and "onCancel" in d_main, "Main.kt")
+    check("桌面训练页可选本地文件", "chooseCorpusFiles" in d_main and "添加文件" in d_main, "Main.kt")
+    check("README 说明训练器来源", "llama-finetune" in read("README.md"), "README.md")
+
     section("Android 打包资源")
     manifest = read("app/src/main/AndroidManifest.xml")
     for perm in ("INTERNET", "RECORD_AUDIO", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",

@@ -323,34 +323,6 @@ object Engine {
         }
     }
 
-    /** llama-finetune 微调，返回退出码 */
-    fun finetune(
-        base: File,
-        corpus: File,
-        out: File,
-        threads: Int,
-        onLog: (String) -> Unit,
-    ): Int {
-        val exe = bin("llama-finetune")
-        if (!exe.exists()) {
-            onLog("找不到 ${exe.absolutePath}（该平台未内置训练器）")
-            return -1
-        }
-        val args = listOf(
-            exe.absolutePath,
-            "--model-base", base.absolutePath,
-            "--train-data", corpus.absolutePath,
-            "--output-file", out.absolutePath,
-            "--threads", threads.toString(),
-            "--ctx-size", "512",
-            "--epochs", "1",
-        )
-        onLog("执行：${args.joinToString(" ")}")
-        val p = ProcessBuilder(args).directory(root).redirectErrorStream(true).start()
-        p.inputStream.bufferedReader().forEachLine { onLog(it) }
-        return p.waitFor()
-    }
-
     /** whisper 转写（wav），返回文本；stdout 是结果，stderr 是日志，必须分开读 */
     fun transcribe(wav: File, lang: String = "zh"): String {
         val exe = bin("whisper-cli")

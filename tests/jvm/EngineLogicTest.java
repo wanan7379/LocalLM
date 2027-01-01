@@ -1,5 +1,10 @@
+import io.locallm.desktop.Corpus;
 import io.locallm.desktop.Engine;
 import io.locallm.desktop.MultiServer;
+import io.locallm.desktop.TrainLog;
+import io.locallm.desktop.TrainParams;
+import io.locallm.desktop.TrainProgress;
+import io.locallm.desktop.Trainer;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -106,6 +111,117 @@ public class EngineLogicTest {
         eq("端口从占用位置往下顺延", 18002, autoBox(multi.freePort(18000, 18000)));
         eq("网关端口不会被分给实例", 18003, autoBox(multi.freePort(18002, 18002)));
         check("运行中实例计数正确", multi.running().size() == 2, "runnning=" + multi.running().size());
+
+        section("训练：语料切段");
+        String longText = "第一段内容".repeat(50) + "\n" + "第二段内容".repeat(50);
+        java.util.List<String> parts = Corpus.INSTANCE.chunks(longText, 200);
+        check("按字符切段", parts.size() >= 2, "parts=" + parts.size());
+        check("每段不超过上限太多",
+                parts.stream().allMatch(p -> p.length() <= 400),
+                "max=" + parts.stream().mapToInt(String::length).max().orElse(0));
+        eq("空文本没有段", 0, Corpus.INSTANCE.chunks("", 200).size());
+
+        section("训练：markdown 清洗");
+        String md = "# 标题\n\n正文**加粗**内容\n\n```\ncode block\n```\n[链接](https://a.b)\n";
+        String stripped = Corpus.INSTANCE.stripMarkup(md);
+        check("去掉代码块", !stripped.contains("code block"), stripped);
+        check("保留链接文字、去掉地址", stripped.contains("链接") && !stripped.contains("https://a.b"), stripped);
+        check("去掉井号", !stripped.contains("#"), stripped);
+
+        section("训练：数据集生成");
+        java.util.List<Corpus.Source> sources = new ArrayList<>();
+        sources.add(new Corpus.Source("测试文档", "这是一段足够长的正文内容，用来生成训练语料。".repeat(12)));
+        sources.add(new Corpus.Source("测试文档", "这是一段足够长的正文内容，用来生成训练语料。".repeat(12)));
+        kotlin.Pair<String, Integer> ds = Corpus.INSTANCE.dataset(sources, 600, 20);
+        check("生成问答格式",
+                ds.getFirst().startsWith("问：《测试文档》") && ds.getFirst().contains("\n答："),
+                ds.getFirst().substring(0, Math.min(80, ds.getFirst().length())));
+        eq("重复来源去重成一段", 1, ds.getSecond().intValue());
+
+        section("训练：语料落盘");
+        Path dsDir = Files.createDirectories(home.resolve("datasets"));
+        Corpus.Result corpus = Corpus.INSTANCE.build(sources, 600, 20, dsDir.toFile());
+        check("写出数据集文件", corpus.getFile().exists() && corpus.getChars() > 200, corpus.getFile().getName());
+        check("文件名带 dataset- 前缀", corpus.getFile().getName().startsWith("dataset-"), corpus.getFile().getName());
+        eq("段数与生成时一致", ds.getSecond().intValue(), corpus.getChunks());
+
+        section("训练：进度解析");
+        TrainProgress p0 = new TrainProgress(0, 0f, null, 0f);
+        TrainProgress p1 = TrainLog.INSTANCE.parse("llama_finetune: data=5/100 loss=2.345", p0, 2);
+        check("解析 data 与 loss",
+                p1 != null && p1.getLoss() != null && Math.abs(p1.getLoss() - 2.345) < 1e-9,
+                String.valueOf(p1));
+        check("两轮训练时进度约 2.5%", Math.abs(p1.getPercent() - 2.5f) < 0.2f, p1.getPercent() + "%");
+        TrainProgress p2 = TrainLog.INSTANCE.parse("data=2/100 loss=1.0", p1, 2);
+        eq("进度回卷进入第二轮", 1, p2.getEpoch());
+        check("总进度过半", p2.getPercent() > 50f, p2.getPercent() + "%");
+        check("无关行不产生进度", TrainLog.INSTANCE.parse("llama_model_loader: loaded model", p2, 2) == null);
+        TrainProgress p3 = TrainLog.INSTANCE.parse("loss=0.987", p2, 2);
+        check("只有 loss 也能更新", p3 != null && Math.abs(p3.getLoss() - 0.987) < 1e-9, String.valueOf(p3));
+
+        section("训练：参数与命令行");
+        TrainParams.INSTANCE.setEpochs(2);
+        TrainParams.INSTANCE.setCtxSize(256);
+        TrainParams.INSTANCE.setLearningRate("1e-4");
+        TrainParams.INSTANCE.setOptimizer("adamw");
+        TrainParams.INSTANCE.setSeed(7);
+        TrainParams.INSTANCE.setThreads(3);
+        java.util.List<String> cmd = Trainer.INSTANCE.args(new File("/x/llama-finetune"),
+                new File("/m/base.gguf"), new File("/d/dataset.txt"), new File("/m/out.gguf"));
+        check("命令带 -m/-f/-o", cmd.contains("-m") && cmd.contains("-f") && cmd.contains("-o"), cmd.toString());
+        check("epochs 透传", cmd.get(cmd.indexOf("--epochs") + 1).equals("2"), cmd.toString());
+        check("ctx 同时给 -c/-b/-ub", cmd.contains("-c") && cmd.contains("-b") && cmd.contains("-ub"), cmd.toString());
+        check("优化器与学习率透传",
+                cmd.get(cmd.indexOf("-opt") + 1).equals("adamw")
+                        && cmd.get(cmd.indexOf("-lr") + 1).equals("1e-4"), cmd.toString());
+        check("线程数用设置值", cmd.get(cmd.indexOf("-t") + 1).equals("3"), cmd.toString());
+        check("seed 透传", cmd.get(cmd.indexOf("--seed") + 1).equals("7"), cmd.toString());
+        check("不做验证集切分", cmd.contains("-val-split"), cmd.toString());
+        check("F32 基座可直训", Trainer.INSTANCE.isF32(new File("llama-3-1B-f32.gguf")));
+        check("量化基座需先转 F32", !Trainer.INSTANCE.isF32(new File("llama-3-1B-Q4_K_M.gguf")));
+        check("参数摘要含轮数与优化器",
+                TrainParams.INSTANCE.summary().contains("2 轮")
+                        && TrainParams.INSTANCE.summary().contains("adamw"),
+                TrainParams.INSTANCE.summary());
+
+        section("训练：跑通一次假训练器");
+        File fake = new File(bin.toFile(), "llama-finetune");
+        String script = "#!/bin/sh\n"
+                + "out=\"\"\n"
+                + "while [ $# -gt 0 ]; do\n"
+                + "  case \"$1\" in -o) out=\"$2\"; shift 2;; *) shift;; esac\n"
+                + "done\n"
+                + "echo 'llama_model_loader: loaded model'\n"
+                + "echo 'data=1/2 loss=3.210'\n"
+                + "echo 'data=2/2 loss=1.500'\n"
+                + "printf 'GGUFfake' > \"$out\"\n"
+                + "exit 0\n";
+        Files.write(fake.toPath(), script.getBytes(StandardCharsets.UTF_8));
+        check("假训练器设为可执行", fake.setExecutable(true));
+        TrainParams.INSTANCE.setTrainerPath(fake.getAbsolutePath());
+        TrainParams.INSTANCE.setEpochs(1);
+        java.util.List<String> trainLogs = new ArrayList<>();
+        java.util.List<TrainProgress> seen = new ArrayList<>();
+        File outFile = new File(home.toFile(), "models/trained-test.gguf");
+        int code = Trainer.INSTANCE.run(new File("/m/base.gguf"), new File("/d/dataset.txt"), outFile,
+                line -> {
+                    trainLogs.add(line);
+                    return kotlin.Unit.INSTANCE;
+                },
+                pr -> {
+                    seen.add(pr);
+                    return kotlin.Unit.INSTANCE;
+                });
+        eq("自定义训练器被调用且退出码 0", 0, code);
+        check("训练日志逐行回调", trainLogs.size() >= 3, "logs=" + trainLogs.size());
+        check("进度被逐条解析", seen.size() >= 2, "seen=" + seen.size());
+        check("进度收敛到 100%",
+                !seen.isEmpty() && seen.get(seen.size() - 1).getPercent() >= 99f,
+                seen.isEmpty() ? "none" : seen.get(seen.size() - 1).getPercent() + "%");
+        check("训练产物落盘", outFile.exists() && outFile.length() > 0, String.valueOf(outFile.length()));
+        check("生成了训练日志文件",
+                Trainer.INSTANCE.getLastLog() != null && new File(Trainer.INSTANCE.getLastLog()).exists(),
+                Trainer.INSTANCE.getLastLog());
 
         System.out.println();
         System.out.println(String.format("桌面端单元测试：%d 通过，%d 失败", passed, failed.size()));

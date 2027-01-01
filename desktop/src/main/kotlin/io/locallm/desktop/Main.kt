@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -130,6 +131,7 @@ fun main() = application {
     LaunchedEffect(Unit) {
         ChatParams.load()
         WebSearch.enabled = ChatParams.webSearch
+        TrainParams.load()
     }
     LaunchedEffect(Unit) {
         val ok = withContext(Dispatchers.IO) { Engine.gpuAvailable() }
@@ -176,6 +178,8 @@ fun main() = application {
     var trainLog by remember { mutableStateOf("") }
     var training by remember { mutableStateOf(false) }
     var trainBase by remember { mutableStateOf<File?>(null) }
+    var trainFiles by remember { mutableStateOf(listOf<File>()) }
+    var trainProgress by remember { mutableStateOf(TrainProgress()) }
 
     fun refreshModels() {
         models = Engine.models()
@@ -382,42 +386,104 @@ fun main() = application {
                             1 -> TrainPane(
                                 urls = urls,
                                 onUrls = { urls = it },
+                                files = trainFiles,
+                                onFiles = { trainFiles = it },
                                 log = trainLog,
                                 busy = training,
+                                progress = trainProgress,
                                 baseName = (trainBase ?: active)?.name ?: "未选择基座",
                                 bases = models,
                                 onPickBase = { trainBase = it },
                                 onStart = {
                                     val base = trainBase ?: active
-                                    if (base == null) {
-                                        trainLog = "请先选择基座模型"
-                                    } else if (urls.isBlank()) {
-                                        trainLog = "请先填入链接"
-                                    } else {
-                                        training = true
-                                        trainLog = "抓取中…"
-                                        scope.launch(Dispatchers.IO) {
-                                            runCatching {
-                                                val corpus = Corpus.build(urls)
-                                                ui { trainLog = "语料 ${corpus.length()} 字节，开始训练…" }
-                                                val out = File(Engine.modelsDir, "trained-${System.currentTimeMillis()}.gguf")
-                                                Engine.finetune(base, corpus, out, 4) { line ->
-                                                    ui { trainLog = (trainLog + "\n" + line).takeLast(6000) }
-                                                }
+                                    val files = trainFiles
+                                    val links = Corpus.parseUrls(urls)
+                                    when {
+                                        base == null -> trainLog = "请先在「模型」页下载，并选中一个基座模型"
+                                        files.isEmpty() && links.isEmpty() ->
+                                            trainLog = "请添加本地语料文件，或填入至少一个链接"
+                                        Trainer.trainer() == null ->
+                                            trainLog = "找不到训练器 llama-finetune · ${Trainer.trainerHint}"
+                                        else -> {
+                                            training = true
+                                            trainProgress = TrainProgress()
+                                            trainLog = "准备中…"
+                                            scope.launch(Dispatchers.IO) {
+                                                val started = System.currentTimeMillis()
+                                                fun say(line: String) =
+                                                    ui { trainLog = (trainLog + "\n" + line).takeLast(8000) }
+                                                runCatching {
+                                                    say("基座：${base.name}（${Engine.sizeLabel(base.length())}）")
+                                                    // 1. 训练必须是 F32 权重，不是就先转
+                                                    val trainable = if (Trainer.isF32(base)) {
+                                                        say("基座已是 F32，直接训练")
+                                                        base
+                                                    } else {
+                                                        val f32 = File(
+                                                            Engine.root,
+                                                            "cache/${base.nameWithoutExtension}-f32.gguf",
+                                                        )
+                                                        if (f32.exists() && f32.length() > base.length() / 2) {
+                                                            say("复用已转换的 F32 权重：${f32.name}")
+                                                            f32
+                                                        } else {
+                                                            f32.delete()
+                                                            say("基座不是 F32，先转成可训练权重…")
+                                                            if (!Trainer.toF32(base, f32) { say(it) }) {
+                                                                error("F32 转换失败：指定 llama-quantize，或换一个 F32 基座")
+                                                            }
+                                                            f32
+                                                        }
+                                                    }
+                                                    // 2. 收集语料
+                                                    val sources = ArrayList<Corpus.Source>()
+                                                    sources.addAll(Corpus.readFiles(files) { say(it) })
+                                                    if (links.isNotEmpty()) sources.addAll(Corpus.crawl(links) { say(it) })
+                                                    if (sources.isEmpty()) error("没有可用的语料来源")
+                                                    val corpus = Corpus.build(
+                                                        sources,
+                                                        TrainParams.chunkChars,
+                                                        TrainParams.chunksPerPage,
+                                                    )
+                                                    say("语料 ${corpus.chars} 字符 / ${corpus.chunks} 段 → ${corpus.file.name}")
+                                                    say("参数：${TrainParams.summary()}")
+                                                    // 3. 训练
+                                                    val out = File(
+                                                        Engine.modelsDir,
+                                                        "trained-${System.currentTimeMillis()}.gguf",
+                                                    )
+                                                    val code = Trainer.run(
+                                                        trainable,
+                                                        corpus.file,
+                                                        out,
+                                                        onLog = { say(it) },
+                                                        onProgress = { pr -> ui { trainProgress = pr } },
+                                                    )
+                                                    if (code != 0) {
+                                                        error("训练进程退出码 $code（日志：${Trainer.lastLog}）")
+                                                    }
+                                                    if (!out.exists() || out.length() == 0L) error("没有生成模型文件")
+                                                    val secs = (System.currentTimeMillis() - started) / 1000
+                                                    ui {
+                                                        trainProgress = trainProgress.copy(
+                                                            epoch = TrainParams.epochs,
+                                                            frac = 1f,
+                                                            percent = 100f,
+                                                        )
+                                                        trainLog += "\n训练完成：${out.name}" +
+                                                            "（${Engine.sizeLabel(out.length())}，用时 ${secs}s）\n" +
+                                                            "已加入模型列表，到「服务」页添加并启动即可"
+                                                    }
+                                                }.onFailure { e -> ui { trainLog += "\n失败：${e.message}" } }
                                                 ui {
-                                                    trainLog += "\n训练结束，产物：${out.name}"
+                                                    training = false
                                                     refreshModels()
-                                                    training = false
-                                                }
-                                            }.onFailure { e ->
-                                                ui {
-                                                    trainLog += "\n失败：${e.message}"
-                                                    training = false
                                                 }
                                             }
                                         }
                                     }
                                 },
+                                onCancel = { Trainer.stop() },
                             )
 
                             2 -> ServePane(
@@ -698,6 +764,7 @@ private fun ParamField(
     hint: String,
     value: String,
     resetToken: Int,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     onValue: (String) -> Unit,
 ) {
     var text by remember(resetToken) { mutableStateOf(value) }
@@ -707,7 +774,7 @@ private fun ParamField(
             text = it
             onValue(it)
         },
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        modifier = modifier.padding(top = 8.dp),
         label = { Text("$label · $hint", style = MaterialTheme.typography.bodySmall) },
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
         shape = RoundedCornerShape(12.dp),
@@ -916,47 +983,253 @@ private fun Bubble(m: Msg, expanded: Boolean, onToggle: () -> Unit) {
 private fun ColumnScope.TrainPane(
     urls: String,
     onUrls: (String) -> Unit,
+    files: List<File>,
+    onFiles: (List<File>) -> Unit,
     log: String,
     busy: Boolean,
+    progress: TrainProgress,
     baseName: String,
     bases: List<File>,
     onPickBase: (File) -> Unit,
     onStart: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     var showBases by remember { mutableStateOf(false) }
-    PaneHeader("训练", "抓取链接内容，在本机微调当前基座", trailing = { Pill(if (busy) "训练中" else "空闲", if (busy) Color(0xFFB26B00) else Mint) })
+    val trainer = Trainer.trainer()
+    val base = bases.firstOrNull { it.name == baseName }
+    PaneHeader(
+        "训练",
+        "本地语料 + 链接，在本机用 llama-finetune 全参微调",
+        trailing = { Pill(if (busy) "训练中" else "空闲", if (busy) Color(0xFFB26B00) else Mint) },
+    )
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-        CardBox("训练数据源") {
+        // ---- 进度 ----
+        CardBox("进度") {
+            TrainProgressBar(progress.percent / 100f)
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        busy -> "第 ${progress.epoch + 1}/${TrainParams.epochs} 轮 · " +
+                            "${progress.percent.toInt()}%"
+                        progress.percent >= 100f -> "训练完成"
+                        else -> "等待开始"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (busy) Mint else Dim,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    progress.loss?.let { "loss ${"%.3f".format(it)}" } ?: "loss —",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = Dim,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        // ---- 语料 ----
+        CardBox("训练语料") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (files.isEmpty()) "还没有本地文件" else "本地文件 ${files.size} 个",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (files.isEmpty()) Dim else Mint,
+                )
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = {
+                        val picked = chooseCorpusFiles()
+                        if (picked.isNotEmpty()) onFiles((files + picked).distinctBy { it.absolutePath })
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(30.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                ) { Text("添加文件", fontSize = 11.sp) }
+                if (files.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    TextButton(onClick = { onFiles(emptyList()) }) { Text("清空", fontSize = 11.sp) }
+                }
+            }
+            if (files.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    files.forEach { f ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                f.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(Engine.sizeLabel(f.length()), fontSize = 10.sp, color = Dim)
+                            TextButton(onClick = { onFiles(files - f) }) { Text("移除", fontSize = 11.sp) }
+                        }
+                    }
+                }
+            }
             OutlinedTextField(
                 value = urls,
                 onValueChange = onUrls,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                placeholder = { Text("每行一个链接\nhttps://example.com/doc1") },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(top = 6.dp),
+                placeholder = { Text("也可以贴链接，每行一个\nhttps://example.com/doc1") },
+                textStyle = MaterialTheme.typography.bodySmall,
                 shape = RoundedCornerShape(12.dp),
             )
         }
         Spacer(Modifier.height(12.dp))
-        CardBox("基座") {
+        // ---- 基座 ----
+        CardBox("基座模型") {
             Box {
                 OutlinedButton(onClick = { showBases = true }, shape = RoundedCornerShape(10.dp)) {
                     Text(baseName, color = Mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 DropdownMenu(expanded = showBases, onDismissRequest = { showBases = false }) {
                     if (bases.isEmpty()) {
-                        DropdownMenuItem(text = { Text("还没有模型，先去「模型」页下载") }, onClick = { showBases = false })
+                        DropdownMenuItem(
+                            text = { Text("还没有模型，先去「模型」页下载") },
+                            onClick = { showBases = false },
+                        )
                     }
                     bases.forEach { f ->
+                        val tag = buildList {
+                            Engine.quantOf(f.name).takeIf { it.isNotBlank() }?.let { add(it) }
+                            add(if (Engine.trainableOf(f.name)) "可训练" else "需转 F32")
+                        }.joinToString(" · ")
                         DropdownMenuItem(
-                            text = { Text(f.name, style = MaterialTheme.typography.bodySmall) },
+                            text = {
+                                Text(
+                                    "${f.name}（$tag）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                             onClick = { onPickBase(f); showBases = false },
                         )
                     }
                 }
             }
-            Text("训练器：${Engine.bin("llama-finetune").name}", style = MaterialTheme.typography.bodySmall, color = Dim)
+            val f32 = base != null && Trainer.isF32(base)
+            Text(
+                when {
+                    base == null -> "选一个基座：训练会读它并产出新模型，原文件不改动"
+                    f32 -> "基座是 F32，可直接训练"
+                    else -> "基座是量化权重：开始时会先用 llama-quantize 转一份 F32 到 cache/"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (base == null) Dim else if (f32) Mint else Color(0xFFB26B00),
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Text(
+                if (trainer != null) "训练器：${trainer.absolutePath}" else "训练器未找到 · ${Trainer.trainerHint}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (trainer != null) Dim else MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
         Spacer(Modifier.height(12.dp))
+        // ---- 参数 ----
+        CardBox("训练参数") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParamField("epochs", "1~20", TrainParams.epochs.toString(), 0, Modifier.weight(1f)) { v ->
+                    v.toIntOrNull()?.takeIf { it in 1..20 }?.let {
+                        TrainParams.epochs = it; TrainParams.save()
+                    }
+                }
+                ParamField("ctx / batch", "128~4096", TrainParams.ctxSize.toString(), 0, Modifier.weight(1f)) { v ->
+                    v.toIntOrNull()?.takeIf { it in 128..4096 }?.let {
+                        TrainParams.ctxSize = it; TrainParams.save()
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParamField("learning_rate", "如 1e-4", TrainParams.learningRate, 0, Modifier.weight(1f)) { v ->
+                    if (v.isBlank() || v.toDoubleOrNull() != null || v.matches(Regex("[0-9.eE+-]+"))) {
+                        TrainParams.learningRate = v; TrainParams.save()
+                    }
+                }
+                ParamField("seed", "-1 随机", TrainParams.seed.toString(), 0, Modifier.weight(1f)) { v ->
+                    v.toIntOrNull()?.let { TrainParams.seed = it; TrainParams.save() }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParamField("threads", "0 = 自动", TrainParams.threads.toString(), 0, Modifier.weight(1f)) { v ->
+                    v.toIntOrNull()?.takeIf { it in 0..256 }?.let {
+                        TrainParams.threads = it; TrainParams.save()
+                    }
+                }
+                ParamField("分块字符", "200~2000", TrainParams.chunkChars.toString(), 0, Modifier.weight(1f)) { v ->
+                    v.toIntOrNull()?.takeIf { it in 200..2000 }?.let {
+                        TrainParams.chunkChars = it; TrainParams.save()
+                    }
+                }
+                ParamField("每源段数", "1~200", TrainParams.chunksPerPage.toString(), 0, Modifier.weight(1f)) { v ->
+                    v.toIntOrNull()?.takeIf { it in 1..200 }?.let {
+                        TrainParams.chunksPerPage = it; TrainParams.save()
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("优化器", style = MaterialTheme.typography.labelSmall, color = Dim)
+                listOf("sgd", "adamw").forEach { name ->
+                    val picked = TrainParams.optimizer == name
+                    Surface(
+                        color = if (picked) MintSoft else Card,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, if (picked) Mint else Line),
+                        modifier = Modifier.padding(start = 6.dp).clickable {
+                            TrainParams.optimizer = name
+                            TrainParams.save()
+                        },
+                    ) {
+                        Text(
+                            name,
+                            fontSize = 11.sp,
+                            color = if (picked) Mint else Dim,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { TrainParams.reset() }) { Text("恢复默认", fontSize = 11.sp) }
+            }
+            Text(
+                "命令行：llama-finetune -m <基座> -f <语料> -o <输出> -c ${TrainParams.ctxSize} " +
+                    "-b ${TrainParams.ctxSize} -t ${TrainParams.threadCount()} --epochs ${TrainParams.epochs} " +
+                    "-opt ${TrainParams.optimizer} -lr ${TrainParams.learningRate} --seed ${TrainParams.seed}",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = Dim,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParamField("训练器路径", "留空用 bin/ 或 PATH", TrainParams.trainerPath, 0, Modifier.weight(1f)) { v ->
+                    TrainParams.trainerPath = v; TrainParams.save()
+                }
+                ParamField("量化器路径", "转 F32 用", TrainParams.quantizerPath, 0, Modifier.weight(1f)) { v ->
+                    TrainParams.quantizerPath = v; TrainParams.save()
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        // ---- 日志 ----
         CardBox("日志") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    Trainer.lastLog.takeIf { it.isNotBlank() } ?: "训练器输出会实时显示在这里",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Dim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (log.isNotBlank()) {
+                    TextButton(onClick = { copyText(log.takeLast(4000)) }) { Text("复制", fontSize = 11.sp) }
+                }
+            }
             Text(
                 log.ifBlank { "等待开始" },
                 fontFamily = FontFamily.Monospace,
@@ -969,8 +1242,45 @@ private fun ColumnScope.TrainPane(
             )
         }
         Spacer(Modifier.height(14.dp))
-        Button(onClick = onStart, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("开始训练") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = onStart, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("开始训练") }
+            if (busy) {
+                OutlinedButton(onClick = onCancel, shape = RoundedCornerShape(12.dp)) { Text("停止") }
+            }
+            Text(
+                if (busy) "杀掉子进程即停止，已产出的部分不会保留" else "训练在原模型之外产出新 gguf，不覆盖原文件",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dim,
+                maxLines = 2,
+            )
+        }
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun TrainProgressBar(fraction: Float) {
+    val safe = fraction.coerceIn(0f, 1f)
+    Box(
+        Modifier.fillMaxWidth().height(6.dp)
+            .background(Line, RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(3.dp)),
+    ) {
+        Box(Modifier.fillMaxWidth(safe).fillMaxHeight().background(if (safe >= 1f) Mint else Color(0xFFB26A00)))
+    }
+}
+
+/** 选本地语料文件：多选、只挑文件 */
+private fun chooseCorpusFiles(): List<File> {
+    val chooser = javax.swing.JFileChooser().apply {
+        dialogTitle = "选择训练语料（txt / md / jsonl 等文本）"
+        isMultiSelectionEnabled = true
+        fileSelectionMode = javax.swing.JFileChooser.FILES_ONLY
+    }
+    return if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+        chooser.selectedFiles.toList()
+    } else {
+        emptyList()
     }
 }
 

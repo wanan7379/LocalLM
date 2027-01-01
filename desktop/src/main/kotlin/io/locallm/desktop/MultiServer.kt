@@ -89,6 +89,10 @@ object MultiServer {
         return (Runtime.getRuntime().availableProcessors() / n).coerceIn(2, 6)
     }
 
+    /** 训练/量化用的默认线程数：不受实例数影响，最多 8 */
+    fun defaultThreads(): Int =
+        (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 8)
+
     private fun start(inst: Instance) {
         val exe = Engine.serverBin(inst.gpu)
         if (!exe.exists()) {

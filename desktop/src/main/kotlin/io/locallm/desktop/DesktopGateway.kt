@@ -18,6 +18,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** 一次聚合接口访问的链路记录：谁、什么时候、用什么模型、结果如何、花了多久 */
 data class GatewayEntry(
@@ -251,7 +252,8 @@ object DesktopGateway {
         }
         var payload = rewriteModel(body, path, inst.alias)
         payload = withThinking(payload, path)
-        payload = withSearch(payload, path)
+        val search = SearchTrace()
+        payload = withSearch(payload, path, inst.port, search)
         val url = buildString {
             append("http://127.0.0.1:").append(inst.port).append(path)
             if (query.isNotEmpty()) append('?').append(query)
@@ -280,6 +282,7 @@ object DesktopGateway {
                     return code
                 }
                 head.append("Transfer-Encoding: chunked\r\nX-Accel-Buffering: no\r\n")
+                search.headerValue()?.let { head.append("X-LocalLM-Search: ").append(it).append("\r\n") }
                 common(head); head.append("\r\n")
                 out.write(head.toString().toByteArray()); out.flush()
                 started = true
@@ -414,32 +417,175 @@ object DesktopGateway {
         }.getOrDefault(body)
     }
 
-    /** 联网搜索：body 里 web_search=true 时先搜再注入 system 消息，字段本身不转发 */
-    private fun withSearch(body: ByteArray, path: String): ByteArray {
+    /** 一次请求的联网检索轨迹：写进响应头 X-LocalLM-Search 与应用日志 */
+    private class SearchTrace {
+        var mode = ""
+        var rounds = 0
+        var queries = 0
+        var chars = 0
+
+        fun headerValue(): String? =
+            if (mode.isEmpty()) null else "mode=$mode;rounds=$rounds;queries=$queries;chars=$chars"
+    }
+
+    /** 检索规划用的短连接：上游可能不回，必须带超时，不能拖住主请求 */
+    private val planHttp = Engine.http.newBuilder()
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
+        .build()
+
+    private val searchKeys = listOf(
+        "web_search", "webSearch", "locallm_web_search",
+        "web_search_mode", "webSearchMode", "locallm_web_search_mode",
+        "web_search_rounds", "webSearchRounds", "locallm_web_search_rounds",
+        "web_search_results", "webSearchResults", "locallm_web_search_results",
+    )
+
+    private fun firstInt(obj: JSONObject, names: List<String>): Int? = names
+        .mapNotNull { obj.optInt(it, 0).takeIf { v -> v > 0 } }
+        .firstOrNull()
+
+    /**
+     * 联网搜索：开关与参数都在 body 里，网关解析后一律不转发给模型。
+     * - `web_search=true` + `web_search_mode=pre`（默认）：取最后一条用户消息搜一次，结果注入 system
+     * - `web_search_mode=think`：边想边搜，最多 `web_search_rounds` 轮，每轮让模型自己给检索词
+     */
+    private fun withSearch(body: ByteArray, path: String, port: Int, trace: SearchTrace): ByteArray {
         if (body.isEmpty() || !path.endsWith("/chat/completions")) return body
         val obj = runCatching { JSONObject(String(body, Charsets.UTF_8)) }.getOrNull() ?: return body
         val flag = obj.optBoolean("web_search", false) || obj.optBoolean("webSearch", false) ||
             obj.optBoolean("locallm_web_search", false)
-        obj.remove("web_search")
-        obj.remove("webSearch")
-        obj.remove("locallm_web_search")
-        if (!flag) return obj.toString().toByteArray()
-        val msgs = obj.optJSONArray("messages") ?: return obj.toString().toByteArray()
-        val query = (msgs.length() - 1 downTo 0)
+        val mode = listOf("web_search_mode", "webSearchMode", "locallm_web_search_mode")
+            .map { obj.optString(it, "") }.firstOrNull { it.isNotBlank() }
+            ?.trim()?.lowercase() ?: "pre"
+        val rounds = firstInt(obj, listOf("web_search_rounds", "webSearchRounds", "locallm_web_search_rounds"))
+            ?.coerceIn(1, 5) ?: 2
+        val results = firstInt(obj, listOf("web_search_results", "webSearchResults", "locallm_web_search_results"))
+            ?.coerceIn(1, 8) ?: 3
+        searchKeys.forEach { obj.remove(it) }
+        val msgs = obj.optJSONArray("messages")
+        if (!flag || msgs == null) return obj.toString().toByteArray()
+        val question = (msgs.length() - 1 downTo 0)
             .mapNotNull { msgs.optJSONObject(it) }
             .firstOrNull { it.optString("role") == "user" }
             ?.optString("content", "")
             ?.takeIf { it.isNotBlank() }
             ?: return obj.toString().toByteArray()
-        val ctx = WebSearch.context(query)
-        if (ctx.isNotBlank()) {
-            val system = JSONObject().put("role", "system").put("content", ctx)
-            val next = JSONArray().put(system)
-            for (i in 0 until msgs.length()) next.put(msgs.optJSONObject(i))
-            obj.put("messages", next)
-            Engine.appLog("I", "联网搜索：${query.take(30)}（注入 ${ctx.length} 字）")
-        }
+        val think = mode == "think"
+        trace.mode = if (think) "think" else "pre"
+        val ctx = if (think) thinkSearch(port, msgs, question, rounds, results, trace)
+        else preSearch(question, results, trace)
+        if (ctx.isBlank()) return obj.toString().toByteArray()
+        val next = JSONArray().put(JSONObject().put("role", "system").put("content", ctx))
+        for (i in 0 until msgs.length()) next.put(msgs.optJSONObject(i))
+        obj.put("messages", next)
+        Engine.appLog(
+            "I",
+            "联网搜索：mode=${trace.mode} rounds=${trace.rounds} queries=${trace.queries} chars=${ctx.length}",
+        )
         return obj.toString().toByteArray()
+    }
+
+    /** 只搜一次：问句原样当检索词，保留原有行为 */
+    private fun preSearch(question: String, results: Int, trace: SearchTrace): String {
+        val ctx = WebSearch.context(question, results)
+        trace.rounds = 1
+        trace.queries = 1
+        trace.chars = ctx.length
+        return ctx
+    }
+
+    /**
+     * 边想边搜：每轮先让模型给出检索词（关思考、短输出），本机搜完拼进资料，再问下一轮还缺什么。
+     * 拿不到检索词、这轮一条新资料都没有、或到了最大轮数就停；一条结果都没有时退回 pre 行为。
+     */
+    private fun thinkSearch(
+        port: Int,
+        msgs: JSONArray,
+        question: String,
+        rounds: Int,
+        results: Int,
+        trace: SearchTrace,
+    ): String {
+        val tried = linkedSetOf<String>()
+        val ctx = StringBuilder()
+        for (r in 1..rounds) {
+            if (ctx.length > 6000) break
+            val queries = runCatching { planQueries(port, msgs, tried) }.getOrDefault(emptyList())
+            if (queries.isEmpty()) break
+            trace.rounds = r
+            var found = false
+            queries.forEach { q ->
+                tried.add(q)
+                trace.queries++
+                val list = runCatching { WebSearch.search(q, results) }.getOrDefault(emptyList())
+                list.filter { ctx.indexOf(it.url) < 0 }.forEach { item ->
+                    ctx.append(item.title).append('\n')
+                        .append("   ").append(item.url).append('\n')
+                    if (item.snippet.isNotBlank()) ctx.append("   ").append(item.snippet).append('\n')
+                    found = true
+                }
+            }
+            if (!found) break
+        }
+        if (ctx.isEmpty()) return preSearch(question, results, trace)
+        trace.chars = ctx.length
+        return buildString {
+            append("以下是实时联网搜索结果（检索词：").append(tried.joinToString("、")).append("）。")
+            append("请先在思考中说明你检索了什么、还缺什么，再结合结果给出答案，并在末尾标注引用的链接：\n")
+            append(ctx)
+        }.take(8000)
+    }
+
+    /** 让同一实例出一组检索词：短输出、关思考，只要 JSON 数组 */
+    private fun planQueries(port: Int, msgs: JSONArray, tried: Set<String>): List<String> {
+        val recent = (msgs.length() - 4 until msgs.length())
+            .mapNotNull { msgs.optJSONObject(it) }
+            .filter { it.optString("role") == "user" || it.optString("role") == "assistant" }
+            .joinToString("\n") { "${it.optString("role")}：${it.optString("content", "").take(500)}" }
+            .ifBlank { return emptyList() }
+        val sys = buildString {
+            append("你是检索规划助手。根据对话判断要回答还缺哪些实时资料，给出 1-3 条搜索关键词。")
+            append("只输出 JSON 字符串数组，例如 [\"关键词一\",\"关键词二\"]，不要任何解释。")
+            if (tried.isNotEmpty()) append("已经搜过：").append(tried.joinToString("、")).append("，不要重复。")
+        }
+        val body = JSONObject()
+            .put("model", "local")
+            .put("stream", false)
+            .put("max_tokens", 120)
+            .put("temperature", 0.2)
+            .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+            .put(
+                "messages", JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", sys))
+                    .put(JSONObject().put("role", "user").put("content", recent)),
+            )
+        val builder = Request.Builder()
+            .url("http://127.0.0.1:$port/v1/chat/completions")
+            .post(body.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+        if (MultiServer.apiKey.isNotBlank()) builder.header("Authorization", "Bearer ${MultiServer.apiKey}")
+        val text = planHttp.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        val content = runCatching {
+            JSONObject(text).optJSONArray("choices")?.optJSONObject(0)
+                ?.optJSONObject("message")?.optString("content").orEmpty()
+        }.getOrDefault("")
+        return parseQueries(content)
+    }
+
+    /** 从模型输出里抠检索词：容忍 ```json 包裹与前后废话 */
+    private fun parseQueries(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        val start = raw.indexOf('[')
+        val end = raw.lastIndexOf(']')
+        if (start < 0 || end <= start) return emptyList()
+        val arr = runCatching { JSONArray(raw.substring(start, end + 1)) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length())
+            .mapNotNull { arr.optString(it, "").trim().takeIf { q -> q.isNotBlank() && q.length <= 60 } }
+            .distinct().take(3)
     }
 
     private fun models(): JSONObject {
@@ -460,7 +606,8 @@ object DesktopGateway {
                             .put("size_bytes", bytes)
                             .put("size", Engine.sizeLabel(bytes))
                             .put("trainable", Engine.trainableOf(inst.model.name))
-                            .put("reasoning", true).put("web_search", true),
+                            .put("reasoning", true).put("web_search", true)
+                            .put("web_search_modes", JSONArray(listOf("pre", "think"))),
                     ),
             )
         }

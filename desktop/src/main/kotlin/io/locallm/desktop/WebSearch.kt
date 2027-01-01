@@ -62,8 +62,8 @@ object WebSearch {
         .trim()
 
     /** 拼成给模型看的上下文；搜索失败返回空串 */
-    fun context(query: String): String {
-        val list = runCatching { search(query) }.getOrDefault(emptyList())
+    fun context(query: String, limit: Int = 5): String {
+        val list = runCatching { search(query, limit) }.getOrDefault(emptyList())
         if (list.isEmpty()) return ""
         val sb = StringBuilder("以下是实时联网搜索结果，请结合结果回答，并在末尾标注引用的链接：\n")
         list.forEachIndexed { i, r ->

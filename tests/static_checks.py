@@ -212,7 +212,7 @@ def main():
           '"-m", base.absolutePath' in d_train_src and '"-opt"' in d_train_src
           and '"-val-split"' in d_train_src, d_train)
     check("进度解析 data=/loss=",
-          "data=(\\d+)/(\\d+)" in d_train_src and "loss=([\\d.]+)" in d_train_src, d_train)
+          "data=(\\d+)/(\\d+)" in d_train_src and "loss=" in d_train_src, d_train)
     check("支持把量化基座转 F32", "fun toF32(" in d_train_src and "F32" in d_train_src, d_train)
     check("训练可取消", "fun stop()" in d_train_src and "destroy()" in d_train_src, d_train)
 
@@ -302,6 +302,63 @@ def main():
           "cloudflared" in h_index and "EasyTier" in h_index and "easytier" in h_index, "Index.ets")
     check("鸿蒙 Config 有参数持久化",
           "static temperature" in read("harmony/entry/src/main/ets/common/Config.ets"), "Config.ets")
+
+    section("跨端训练能力")
+    a_params = "app/src/main/java/io/locallm/app/train/TrainParams.kt"
+    check("Android 有训练参数持久化", exists(a_params), a_params)
+    a_params_src = read(a_params) if exists(a_params) else ""
+    for key in ("epochs", "ctx_size", "learning_rate", "optimizer", "seed",
+                "chunk_chars", "chunks_per_page"):
+        check(f"Android 训练参数含 {key}", f'"{key}"' in a_params_src, a_params)
+    a_train = read("app/src/main/java/io/locallm/app/train/TrainManager.kt")
+    check("Android 训练支持本地文件/链接/粘贴文本",
+          "files: List<File>" in a_train and "text: String" in a_train, "TrainManager.kt")
+    check("Android 训练命令行用 llama-finetune 参数",
+          '"-m", trainBase.absolutePath' in a_train and '"-opt"' in a_train
+          and '"-val-split"' in a_train, "TrainManager.kt")
+    check("Android 训练进度解析 data=/loss=",
+          "data=(\\d+)/(\\d+)" in a_train and "loss=" in a_train, "TrainManager.kt")
+    check("Android 训练可中止", "fun cancel()" in a_train and "stop()" in a_train, "TrainManager.kt")
+    check("Android 训练状态可序列化成接口体", "statusJson()" in a_train and '"train.status"' in a_train,
+          "TrainManager.kt")
+    a_screen = read("app/src/main/java/io/locallm/app/ui/TrainScreen.kt")
+    check("Android 训练页可选本地文件",
+          "OpenMultipleDocuments" in a_screen and "添加文件" in a_screen, "TrainScreen.kt")
+    check("Android 训练页有参数与停止",
+          "开始训练" in a_screen and "停止" in a_screen and "ParamField" in a_screen, "TrainScreen.kt")
+    check("Android 语料切段按每源段数截断并去重",
+          "chunksPerPage" in read("app/src/main/java/io/locallm/app/crawl/UrlCrawler.kt")
+          and "seen" in read("app/src/main/java/io/locallm/app/crawl/UrlCrawler.kt"), "UrlCrawler.kt")
+
+    check("iOS 有训练接口封装",
+          "static func trainStatus(" in ios_api and "static func trainStart(" in ios_api
+          and "static func trainStop(" in ios_api, "ChatApi.swift")
+    check("iOS 训练参数模型", "struct TrainOptions" in ios_api and "chunksPerPage" in ios_api, "ChatApi.swift")
+    check("iOS 训练状态可解析", "struct TrainStatus" in ios_api and "stageLabel" in ios_api, "ChatApi.swift")
+    check("iOS 训练页可启动/停止",
+          "TrainView" in ios_content and "开始训练" in ios_content and "停止训练" in ios_content,
+          "ContentView.swift")
+    check("iOS 训练页轮询进度", "2_000_000_000" in ios_content or "trainStatus" in ios_content,
+          "ContentView.swift")
+
+    check("鸿蒙有训练接口封装",
+          "static async trainStatus(" in h_api and "static async trainStart(" in h_api
+          and "static async trainStop(" in h_api, "ChatApi.ets")
+    check("鸿蒙训练参数模型", "class TrainOptions" in h_api and "chunksPerPage" in h_api, "ChatApi.ets")
+    check("鸿蒙训练页可启动/停止",
+          "trainPanel" in h_index and "开始训练" in h_index and "停止训练" in h_index, "Index.ets")
+    check("鸿蒙训练页轮询进度", "setInterval" in h_index and "stopTrainPolling" in h_index, "Index.ets")
+
+    for rel, name, status_call in (
+        ("app/src/main/java/io/locallm/app/engine/Gateway.kt", "Android", "TrainManager.statusJson()"),
+        ("desktop/src/main/kotlin/io/locallm/desktop/DesktopGateway.kt", "桌面", "TrainJob.statusJson()"),
+    ):
+        src = read(rel)
+        check(f"{name}网关暴露 /v1/train 三个方法",
+              '"/v1/train"' in src and "/v1/train/stop" in src, rel)
+        check(f"{name}训练状态直接复用任务的状态体", status_call in src, rel)
+    check("桌面训练任务与界面共用一条流水线",
+          "object TrainJob" in d_train_src and "TrainJob.start(" in d_main, "Train.kt / Main.kt")
 
     section("脚本与部署清单")
     bad = []

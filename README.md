@@ -1,7 +1,7 @@
 # LocalLM
 
 在手机和电脑上跑本地大模型：Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，
-聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.8**。模型权重、会话、训练数据都在本机，不经过云端。
+聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.9**。模型权重、会话、训练数据都在本机，不经过云端。
 
 - 推理内核：`llama.cpp`（CUDA / Vulkan / Metal / CPU）
 - 语音转写：`whisper.cpp`（macOS 改用 Voxtral 音频模型）
@@ -30,13 +30,13 @@
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.9.8 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.9.8 | 免安装 zip / MSI，自带 JRE 17，x64，可选 CUDA 加速包 |
-| Linux | ✅ 0.9.8 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17，x64 可选 CUDA 加速包 |
-| macOS | ✅ 0.9.8 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
-| Docker / Kubernetes | ✅ 0.9.8 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
-| HarmonyOS NEXT | ⚠️ 0.9.8 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
-| iOS | ✅ 0.9.8 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
+| Android | ✅ 0.9.9 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.9.9 | 免安装 zip / MSI，自带 JRE 17，x64，可选 CUDA 加速包 |
+| Linux | ✅ 0.9.9 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17，x64 可选 CUDA 加速包 |
+| macOS | ✅ 0.9.9 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
+| Docker / Kubernetes | ✅ 0.9.9 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
+| HarmonyOS NEXT | ⚠️ 0.9.9 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
+| iOS | ✅ 0.9.9 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
 | 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
 
 各端能力（main 分支最新状态，客户端新特性随下个版本发布）：
@@ -68,16 +68,31 @@
 - Docker / K8s 没有界面，`/v1/audio/transcriptions` 与 `image_url` 都是给客户端调的接口
 - Android 的「后台运行」是前台服务（常驻通知），不是无通知的保活
 
+## 公网访问（可选）
+
+局域网能用就够了的话不用管这一节。需要外网时，服务端在「服务 → 公网访问」里二选一：
+
+| 端 | 能不能自己开隧道 | 怎么做 |
+| --- | --- | --- |
+| Windows / Linux / macOS | ✅ | 打开开关即可，但要**自备二进制**：`cloudflared` 放到程序目录的 `bin/`（或加入 PATH），EasyTier 放 `easytier-core` |
+| Android | ✅ | 同样打开开关；二进制放进 APK 的 `jniLibs`（命名 `libcloudflared.so` / `libeasytier.so`）或 `/data/user/0/io.locallm.app/files/bin/`，官方没有 Android 版，可用 Termux 的 arm64 构建 |
+| iOS / HarmonyOS | ➖ | 系统不允许拉起外部进程，只保留「连接方式」选择：把服务端给出的 `https://xxx.trycloudflare.com/v1` 或 EasyTier 虚拟 IP `http://10.x.x.x:8080/v1` 填进地址栏 |
+| Docker / K8s | ➖ | 容器里不跑隧道，在宿主机用 cloudflared 或反向代理转发到映射端口 |
+
+- cloudflared 快速隧道免登录，域名每次重启都会变；EasyTier 同一个网络名 + 密码即可组网，虚拟 IP 稳定
+- 走公网（尤其隧道域名）务必设 API Key：`/v1/models`、`/health` 之外都要鉴权
+- 二进制不随安装包分发（体积与授权原因），各端界面里的「未安装」提示会写出期望路径
+
 ## 下载
 
-到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.8-*`：
+到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.9-*`：
 
 - Android：`arm64-debug.apk`
 - Windows：`win64.zip` / `win64.msi`
 - Linux：`linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}`
 - macOS：`macos-{arm64,x64}.{pkg,dmg}`
 - 桌面 N 卡加速（可选）：`cuda-win64.zip` / `cuda-linux-x64.tar.zst`
-- 容器部署材料：`locallm-container-0.9.8.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
+- 容器部署材料：`locallm-container-0.9.9.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
 - 校验：`SHA256SUMS` 与 `SHA256SUMS.asc`
 
 一键安装：
@@ -115,10 +130,10 @@ curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/inst
 
 ```bash
 # 本地构建镜像（基于 Releases 的 deb），再起容器
-./deploy/scripts/docker-build.sh -v 0.9.8
+./deploy/scripts/docker-build.sh -v 0.9.9
 ./deploy/scripts/docker-run-cpu.sh        # 8080
 ./deploy/scripts/docker-run-gpu.sh        # 8081，需要 /dev/dri（Intel / AMD）
-./deploy/scripts/docker-build.sh --backend cuda -v 0.9.8
+./deploy/scripts/docker-build.sh --backend cuda -v 0.9.9
 ./deploy/scripts/docker-run-nvidia.sh     # 8082，需要 NVIDIA 驱动与 nvidia-container-toolkit
 ```
 

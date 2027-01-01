@@ -251,9 +251,9 @@ object DesktopGateway {
         val base = if (wanted.isBlank() || wanted in setOf("local", "auto", "default")) {
             models.firstOrNull()
         } else {
-            models.firstOrNull {
-                it.name == wanted || it.nameWithoutExtension == wanted
-            }
+            // 客户端通常直接传 /v1/models 里的 id（实例别名），所以别名也要能解析到文件
+            models.firstOrNull { it.name == wanted || it.nameWithoutExtension == wanted }
+                ?: MultiServer.resolve(wanted)?.model?.takeIf { it.isFile }
         }
         if (base == null) {
             writeJson(out, 404, err("model not found", "invalid_request_error", code = "model_not_found"))

@@ -6,6 +6,7 @@
 - /v1/chat/completions：鉴权、按 model 路由、别名重写、思考链路注入、
   联网搜索字段剥离与上下文注入、SSE 透传
 - /v1/audio/transcriptions：multipart 与裸 body、text/json 两种格式、whisper 参数
+- /v1/train：状态查询、鉴权、缺语料 400、未知基座 404、缺训练器 503、停止
 - CORS / OPTIONS、未知模型 404、无模型 503
 
 用法：python3 tests/gateway_e2e.py [-v]
@@ -491,6 +492,46 @@ def main():
         empty = req(port, "POST", "/v1/audio/transcriptions", b"",
                     {"Content-Type": "application/octet-stream", "Authorization": f"Bearer {KEY}"})
         check("空音频 400", empty["status"] == 400, str(empty["status"]))
+
+        print("== 训练接口")
+        st = req(port, "GET", "/v1/train", headers=auth)
+        body_st = st.get("json") or {}
+        check("GET /v1/train 返回状态", st["status"] == 200 and body_st.get("object") == "train.status",
+              st["text"][:200])
+        check("状态含阶段与进度",
+              body_st.get("stage") in ("idle", "prepare", "dataset", "training", "done", "error", "cancelled")
+              and isinstance(body_st.get("progress"), int), json.dumps(body_st, ensure_ascii=False)[:300])
+        check("状态含语料规模与参数",
+              "chars" in body_st and "pages" in body_st and isinstance(body_st.get("options"), dict),
+              json.dumps(body_st, ensure_ascii=False)[:300])
+        check("状态含日志字段", isinstance(body_st.get("log"), str), str(type(body_st.get("log"))))
+        check("/v1/train 需要鉴权", req(port, "GET", "/v1/train")["status"] == 401)
+
+        no_corpus = req(port, "POST", "/v1/train", {"model": "alpha", "epochs": 1}, auth)
+        check("没有语料回 400", no_corpus["status"] == 400
+              and (no_corpus.get("json") or {}).get("error", {}).get("code") == "no_corpus",
+              no_corpus["text"][:300])
+
+        bad_model = req(port, "POST", "/v1/train",
+                        {"model": "不存在", "text": "语料" * 40}, auth)
+        check("未知基座回 404", bad_model["status"] == 404
+              and (bad_model.get("json") or {}).get("error", {}).get("code") == "model_not_found",
+              bad_model["text"][:300])
+
+        start = req(port, "POST", "/v1/train",
+                    {"model": "alpha", "urls": ["https://example.com/a"], "epochs": 2,
+                     "lr": "2e-4", "optimizer": "adamw", "chunk_chars": 400}, auth)
+        check("启动训练回 202 或明确说明缺训练器", start["status"] in (202, 503),
+              f'{start["status"]} {start["text"][:300]}')
+        if start["status"] == 503:
+            check("缺训练器时提示二进制名与期望路径",
+                  "llama-finetune" in start["text"] and "trainer_unavailable" in start["text"],
+                  start["text"][:300])
+            check("拒绝后状态仍是空闲", (req(port, "GET", "/v1/train", headers=auth)
+                                        .get("json") or {}).get("busy") is False)
+        stop = req(port, "POST", "/v1/train/stop", {}, auth)
+        check("POST /v1/train/stop 返回状态", stop["status"] == 200
+              and (stop.get("json") or {}).get("object") == "train.status", stop["text"][:200])
     finally:
         proc.terminate()
         try:

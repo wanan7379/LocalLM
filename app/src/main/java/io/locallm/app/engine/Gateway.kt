@@ -318,9 +318,10 @@ object Gateway {
         val base = if (wanted.isBlank() || wanted in setOf("local", "auto", "default")) {
             ModelStore.active()
         } else {
+            // 客户端通常直接传 /v1/models 里的 id（实例别名），所以别名也要能解析到文件
             models.firstOrNull {
                 it.name == wanted || it.file.name == wanted || it.file.nameWithoutExtension == wanted
-            }?.file
+            }?.file ?: ServerManager.resolve(wanted)?.model
         }
         if (base == null) {
             writeJson(out, 404, notFound())

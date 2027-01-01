@@ -4,15 +4,15 @@
 #   ./deploy/scripts/k8s-deploy.sh                  # CPU 版
 #   ./deploy/scripts/k8s-deploy.sh --gpu            # Vulkan GPU 版（自动把 CPU 版缩到 0）
 #   ./deploy/scripts/k8s-deploy.sh --nvidia         # NVIDIA CUDA 版（镜像 <版本>-cuda）
-#   ./deploy/scripts/k8s-deploy.sh -v 0.9.9 --image registry.example.com/locallm
+#   ./deploy/scripts/k8s-deploy.sh -v 0.10.0 --image registry.example.com/locallm
 #   ./deploy/scripts/k8s-deploy.sh --delete
 #
 # 镜像要先让集群能拿到：推到私有仓库后用 --image 指定，或
-#   kind load docker-image locallm:0.9.9 --name kind
-#   minikube image load locallm:0.9.9
+#   kind load docker-image locallm:0.10.0 --name kind
+#   minikube image load locallm:0.10.0
 set -euo pipefail
 
-VERSION="${LOCALLM_VERSION:-0.9.9}"
+VERSION="${LOCALLM_VERSION:-0.10.0}"
 IMAGE="locallm"
 GPU=0
 NVIDIA=0

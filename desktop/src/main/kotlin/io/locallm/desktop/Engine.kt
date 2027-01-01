@@ -316,16 +316,38 @@ object Engine {
                     onError("HTTP ${resp.code}: ${resp.body?.string()?.take(200)}")
                     return
                 }
-                val reader = resp.body!!.charStream().buffered()
+                val body = resp.body ?: return
+                // 有的部署（或中间代理）不按 stream 回，直接给完整 JSON
+                if (!resp.header("Content-Type").orEmpty().startsWith("text/event-stream")) {
+                    val raw = body.string()
+                    val msg = runCatching {
+                        JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                    }.getOrNull()
+                    if (msg == null) {
+                        onError("HTTP ${resp.code}: ${raw.take(200)}")
+                        return
+                    }
+                    PromptContent.text(msg.opt("reasoning_content")).takeIf { it.isNotBlank() }?.let(onReasoning)
+                    PromptContent.text(msg.opt("content")).takeIf { it.isNotBlank() }?.let(onText)
+                    return
+                }
+                val reader = body.charStream().buffered()
                 while (true) {
                     val line = reader.readLine() ?: break
+                    if (line.isBlank() || line.startsWith(":")) continue
                     if (!line.startsWith("data:")) continue
                     val payload = line.removePrefix("data:").trim()
                     if (payload == "[DONE]") break
                     val obj = runCatching { JSONObject(payload) }.getOrNull() ?: continue
-                    val delta = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: continue
-                    delta.optString("reasoning_content").takeIf { it.isNotBlank() }?.let(onReasoning)
-                    delta.optString("content").takeIf { it.isNotBlank() && it != "null" }?.let(onText)
+                    val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: continue
+                    // 首包只有 role，没有内容
+                    val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: continue
+                    // content 可能是多模态数组，统一拍平成字符串
+                    PromptContent.text(delta.opt("reasoning_content")).takeIf { it.isNotBlank() }
+                        ?.let(onReasoning)
+                    PromptContent.text(delta.opt("content")).takeIf { it.isNotBlank() }?.let(onText)
+                    val finish = choice.opt("finish_reason")
+                    if (finish != null && finish != JSONObject.NULL && finish.toString().isNotBlank()) break
                 }
             }
         } catch (e: Exception) {
@@ -448,7 +470,7 @@ object Engine {
 
     // ---------------- 自动更新（GitHub Releases，Gitee 镜像备用） ----------------
 
-    const val VERSION = "0.9.9"
+    const val VERSION = "0.10.0"
     private const val REPO = "wanan7379/LocalLM"
     const val RELEASES = "https://github.com/$REPO/releases/latest"
     /** 国内镜像：GitHub 不通时改走 Gitee，tag 与资产名保持一致 */

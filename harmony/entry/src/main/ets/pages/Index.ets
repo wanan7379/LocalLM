@@ -156,14 +156,34 @@ struct Index {
       }
     });
     try {
-      const reply = await ChatApi.chat(this.baseUrl, this.apiKey, this.model, turns, this.options());
-      if (reply.reasoning.length > 0) {
-        this.messages.push({ role: 'reasoning', content: reply.reasoning });
+      // 流式：先占位再按 delta 填充，思考与答复各一个气泡
+      this.messages.push({ role: 'reasoning', content: '' });
+      const reasonIndex: number = this.messages.length - 1;
+      this.messages.push({ role: 'assistant', content: '' });
+      const replyIndex: number = this.messages.length - 1;
+      await ChatApi.chatStream(this.baseUrl, this.apiKey, this.model, turns,
+        (piece: string) => {
+          this.messages[reasonIndex].content += piece;
+          this.scroller.scrollEdge(Edge.Bottom);
+        },
+        (piece: string) => {
+          this.messages[replyIndex].content += piece;
+          this.scroller.scrollEdge(Edge.Bottom);
+        },
+        this.options());
+      if (this.messages[replyIndex].content.length === 0) {
+        this.messages[replyIndex].content = '（空回复）';
       }
-      this.messages.push({ role: 'assistant', content: reply.content.length > 0 ? reply.content : '（空回复）' });
+      if (this.messages[reasonIndex].content.length === 0) {
+        this.messages.splice(reasonIndex, 1);
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : `${e}`;
-      this.messages.push({ role: 'assistant', content: `请求失败：${msg}` });
+      if (this.messages.length > 0 && this.messages[this.messages.length - 1].content.length === 0) {
+        this.messages[this.messages.length - 1].content = `请求失败：${msg}`;
+      } else {
+        this.messages.push({ role: 'assistant', content: `请求失败：${msg}` });
+      }
     } finally {
       this.busy = false;
       this.scroller.scrollEdge(Edge.Bottom);

@@ -152,18 +152,46 @@ struct ContentView: View {
         busy = true
         let history = messages.filter { $0.role != .reasoning }
         let turns = [ChatMessage(role: .system, content: "你是运行在用户设备上的本地助手，回答简洁准确。")] + history
+        // 先占位再流式填充：思考一个气泡、答复一个气泡，顺序与最终结果一致
+        messages.append(ChatMessage(role: .reasoning, content: ""))
+        let reasonIndex = messages.count - 1
+        messages.append(ChatMessage(role: .assistant, content: ""))
+        let replyIndex = messages.count - 1
         Task {
-            defer { busy = false }
             do {
-                let reply = try await ChatApi.chat(baseUrl: baseUrl, key: apiKey, model: model,
-                                                   messages: turns, options: options)
-                if !reply.reasoning.isEmpty {
-                    messages.append(ChatMessage(role: .reasoning, content: reply.reasoning))
+                _ = try await ChatApi.chatStream(
+                    baseUrl: baseUrl, key: apiKey, model: model, messages: turns, options: options,
+                    onReasoning: { piece in
+                        DispatchQueue.main.async {
+                            guard messages.indices.contains(reasonIndex) else { return }
+                            messages[reasonIndex].content += piece
+                        }
+                    },
+                    onDelta: { piece in
+                        DispatchQueue.main.async {
+                            guard messages.indices.contains(replyIndex) else { return }
+                            messages[replyIndex].content += piece
+                        }
+                    })
+                DispatchQueue.main.async {
+                    if messages.indices.contains(replyIndex), messages[replyIndex].content.isEmpty {
+                        messages[replyIndex].content = "（空回复）"
+                    }
+                    if messages.indices.contains(reasonIndex), messages[reasonIndex].content.isEmpty {
+                        messages.remove(at: reasonIndex)
+                    }
+                    busy = false
                 }
-                messages.append(ChatMessage(role: .assistant,
-                                            content: reply.content.isEmpty ? "（空回复）" : reply.content))
             } catch {
-                messages.append(ChatMessage(role: .assistant, content: "请求失败：\(error.localizedDescription)"))
+                DispatchQueue.main.async {
+                    if messages.indices.contains(replyIndex), messages[replyIndex].content.isEmpty {
+                        messages[replyIndex].content = "请求失败：\(error.localizedDescription)"
+                    }
+                    if messages.indices.contains(reasonIndex), messages[reasonIndex].content.isEmpty {
+                        messages.remove(at: reasonIndex)
+                    }
+                    busy = false
+                }
             }
         }
     }

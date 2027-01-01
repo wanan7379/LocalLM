@@ -140,21 +140,38 @@ object ChatClient {
                 if (!resp.isSuccessful) {
                     error("HTTP ${resp.code}: ${resp.body?.string()?.take(200) ?: ""}")
                 }
-                val source = resp.body!!.source()
-                while (!source.exhausted()) {
+                val body = resp.body ?: return ""
+                // 有的部署（或中间代理）不按 stream 回，直接给完整 JSON，这里也认
+                if (!resp.header("Content-Type").orEmpty().startsWith("text/event-stream")) {
+                    val raw = body.string()
+                    val msg = runCatching {
+                        JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                    }.getOrNull() ?: error("HTTP ${resp.code}: ${raw.take(200)}")
+                    firstText(msg, "reasoning_content", "reasoning", "thinking").takeIf { it.isNotEmpty() }
+                        ?.let { reasoning.append(it); onReasoning(it) }
+                    firstText(msg, "content").takeIf { it.isNotEmpty() }?.let { splitter.feed(it) }
+                    splitter.flush()
+                    return if (text.isNotEmpty()) text.toString() else reasoning.toString()
+                }
+                val source = body.source()
+                while (true) {
                     val line = source.readUtf8Line() ?: break
+                    if (line.isBlank() || line.startsWith(":")) continue
                     if (!line.startsWith("data:")) continue
                     val payload = line.removePrefix("data:").trim()
                     if (payload == "[DONE]") break
-                    val delta = deltaOf(payload) ?: continue
-                    // 有的实现叫 reasoning / thinking，有的把思考塞在 content 的  think 标签里
-                    val r = readAny(delta, "reasoning_content", "reasoning", "thinking")
-                    if (r != null && r.isNotEmpty()) {
-                        reasoning.append(r)
-                        onReasoning(r)
-                    }
-                    val c = read(delta, "content")
-                    if (c != null && c.isNotEmpty()) splitter.feed(c)
+                    val choice = choiceOf(payload) ?: continue
+                    // 首包只有 role 没有内容，取不到 delta 就跳过
+                    val delta = choice.optJSONObject("delta")
+                        ?: choice.optJSONObject("message")
+                        ?: continue
+                    // 有的实现叫 reasoning / thinking，有的把思考塞在 content 的  think 标签里；
+                    // content 也可能是多模态数组，统一拍平成字符串
+                    firstText(delta, "reasoning_content", "reasoning", "thinking")
+                        .takeIf { it.isNotEmpty() }?.let { reasoning.append(it); onReasoning(it) }
+                    firstText(delta, "content").takeIf { it.isNotEmpty() }?.let { splitter.feed(it) }
+                    val finish = choice.opt("finish_reason")
+                    if (finish != null && finish != JSONObject.NULL && finish.toString().isNotBlank()) break
                 }
             }
         } finally {
@@ -192,24 +209,23 @@ object ChatClient {
         return if (key.isBlank()) this else header("Authorization", "Bearer $key")
     }
 
-    /** 取 choices[0].delta */
-    private fun deltaOf(payload: String): JSONObject? = try {
-        JSONObject(payload).optJSONArray("choices")
-            ?.optJSONObject(0)
-            ?.optJSONObject("delta")
+    /** 取 choices[0]，流式分片与非流式响应都能用 */
+    private fun choiceOf(payload: String): JSONObject? = try {
+        JSONObject(payload).optJSONArray("choices")?.optJSONObject(0)
     } catch (_: Exception) {
         null
     }
 
-    private fun read(obj: JSONObject, key: String): String? {
-        if (!obj.has(key) || obj.isNull(key)) return null
-        val v = obj.optString(key, "")
-        return if (v == "null") null else v
-    }
-
-    private fun readAny(obj: JSONObject, vararg keys: String): String? {
-        keys.forEach { k -> read(obj, k)?.takeIf { it.isNotEmpty() }?.let { return it } }
-        return null
+    /** 取第一个非空文本字段：content 可能是字符串，也可能是多模态数组/多层数组 */
+    private fun firstText(obj: JSONObject, vararg keys: String): String {
+        keys.forEach { k ->
+            if (!obj.has(k)) return@forEach
+            val v = obj.opt(k)
+            if (v == null || v == JSONObject.NULL) return@forEach
+            val t = PromptContent.text(v)
+            if (t.isNotBlank()) return t
+        }
+        return ""
     }
 
     /**

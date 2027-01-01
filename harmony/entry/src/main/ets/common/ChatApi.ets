@@ -1,4 +1,5 @@
 import http from '@ohos.net.http';
+import util from '@ohos.util';
 
 export interface ChatMessage {
   role: string;
@@ -201,22 +202,7 @@ export class ChatApi {
   ): Promise<ChatReply> {
     const req = http.createHttp();
     try {
-      const payload = new ChatBody();
-      payload.model = model;
-      payload.messages = messages.map((m: ChatMessage) => ChatApi.encode(m));
-      payload.temperature = options.temperature;
-      payload.max_tokens = options.maxTokens;
-      payload.top_p = options.topP;
-      payload.top_k = options.topK;
-      payload.min_p = options.minP;
-      payload.repeat_penalty = options.repeatPenalty;
-      payload.seed = options.seed;
-      payload.chat_template_kwargs = new ThinkingArgs(options.thinking);
-      payload.reasoning_format = options.thinking ? 'deepseek' : 'none';
-      payload.web_search = options.webSearch;
-      payload.web_search_mode = options.searchMode;
-      payload.web_search_rounds = options.searchRounds;
-      payload.web_search_results = options.searchResults;
+      const payload = ChatApi.body(model, messages, options, false);
       const res = await req.request(`${baseUrl}/chat/completions`, {
         method: http.RequestMethod.POST,
         header: ChatApi.headers(key),
@@ -238,11 +224,155 @@ export class ChatApi {
       }
       const msg = choices[0].message;
       return {
-        content: msg?.content ?? '',
-        reasoning: msg?.reasoning_content ?? '',
+        content: ChatApi.text(msg?.content),
+        reasoning: ChatApi.text(msg?.reasoning_content),
       };
     } finally {
       req.destroy();
     }
+  }
+
+  /**
+   * 流式对话：SSE 增量回调，首包只有 role 的分片会自动跳过；
+   * 内容按 OpenAI 的 delta 逐个吐给界面，服务端不按 stream 回时也能拿到完整结果。
+   */
+  static async chatStream(
+    baseUrl: string,
+    key: string,
+    model: string,
+    messages: ChatMessage[],
+    onReasoning: (piece: string) => void,
+    onDelta: (piece: string) => void,
+    options: ChatOptions = new ChatOptions(),
+  ): Promise<ChatReply> {
+    const req = http.createHttp();
+    const decoder = util.TextDecoder.create('utf-8');
+    let pending: string = '';
+    let content: string = '';
+    let reasoning: string = '';
+    const consume = (raw: string): void => {
+      const line: string = raw.trim();
+      if (!line.startsWith('data:')) {
+        return;
+      }
+      const data: string = line.substring(5).trim();
+      if (data.length === 0 || data === '[DONE]') {
+        return;
+      }
+      let choice: ESObject = undefined;
+      try {
+        const obj = JSON.parse(data) as ESObject;
+        const choices = obj['choices'] as ESObject[];
+        choice = choices !== undefined && choices.length > 0 ? choices[0] : undefined;
+      } catch (e) {
+        choice = undefined;
+      }
+      if (choice === undefined) {
+        return;
+      }
+      // 首包只有 role，没有内容；content 可能是字符串也可能是多模态数组
+      const delta: ESObject = choice['delta'] ?? choice['message'];
+      if (delta === undefined) {
+        return;
+      }
+      const r: string = ChatApi.text(delta['reasoning_content']);
+      if (r.length > 0) {
+        reasoning += r;
+        onReasoning(r);
+      }
+      const c: string = ChatApi.text(delta['content']);
+      if (c.length > 0) {
+        content += c;
+        onDelta(c);
+      }
+    };
+    try {
+      const payload = ChatApi.body(model, messages, options, true);
+      req.on('dataReceive', (chunk: ArrayBuffer) => {
+        pending += decoder.decodeWithStream(new Uint8Array(chunk), { stream: true });
+        const lines: string[] = pending.split('\n');
+        pending = lines.pop() ?? '';
+        lines.forEach((l: string) => consume(l));
+      });
+      const code = await req.requestInStream(`${baseUrl}/chat/completions`, {
+        method: http.RequestMethod.POST,
+        header: ChatApi.headers(key),
+        extraData: JSON.stringify(payload),
+        connectTimeout: 10000,
+        readTimeout: 300000,
+      });
+      if (code !== 200) {
+        throw new Error(`HTTP ${code}`);
+      }
+      consume(pending); // 末尾可能没有换行
+      return { content, reasoning };
+    } finally {
+      req.off('dataReceive');
+      req.destroy();
+    }
+  }
+
+  /** 请求体：流式与非流式只差一个 stream 字段 */
+  private static body(
+    model: string,
+    messages: ChatMessage[],
+    options: ChatOptions,
+    stream: boolean,
+  ): ChatBody {
+    const payload = new ChatBody();
+    payload.model = model;
+    payload.messages = messages.map((m: ChatMessage) => ChatApi.encode(m));
+    payload.stream = stream;
+    payload.temperature = options.temperature;
+    payload.max_tokens = options.maxTokens;
+    payload.top_p = options.topP;
+    payload.top_k = options.topK;
+    payload.min_p = options.minP;
+    payload.repeat_penalty = options.repeatPenalty;
+    payload.seed = options.seed;
+    payload.chat_template_kwargs = new ThinkingArgs(options.thinking);
+    payload.reasoning_format = options.thinking ? 'deepseek' : 'none';
+    payload.web_search = options.webSearch;
+    payload.web_search_mode = options.searchMode;
+    payload.web_search_rounds = options.searchRounds;
+    payload.web_search_results = options.searchResults;
+    return payload;
+  }
+
+  /** content 可能是字符串，也可能是多模态数组（甚至多层嵌套），统一拍平成文本 */
+  static text(value: ESObject): string {
+    if (value === undefined || value === null) {
+      return '';
+    }
+    if (typeof value === 'string') {
+      return value as string;
+    }
+    if (typeof value === 'number') {
+      return `${value as number}`;
+    }
+    if (value instanceof Array) {
+      const arr = value as ESObject[];
+      return arr.map((v: ESObject) => ChatApi.text(v)).filter((s: string) => s.length > 0).join('\n');
+    }
+    const type: string = value['type'] !== undefined ? `${value['type']}`.toLowerCase() : '';
+    if (type === 'text' || type === 'input_text' || type === 'output_text') {
+      return value['text'] !== undefined ? `${value['text']}` : '';
+    }
+    if (type === 'image_url' || type === 'image' || type === 'input_image') {
+      return '[图片]';
+    }
+    if (type === 'input_audio' || type === 'audio') {
+      return '[音频]';
+    }
+    if (type === 'file' || type === 'input_file') {
+      return '[文件]';
+    }
+    if (value['text'] !== undefined) {
+      return ChatApi.text(value['text']);
+    }
+    if (value['content'] !== undefined) {
+      return ChatApi.text(value['content']);
+    }
+    return '';
   }
 }

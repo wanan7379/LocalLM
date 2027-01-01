@@ -1,11 +1,15 @@
 # LocalLM
 
 在手机和电脑上跑本地大模型：Android、Windows、Linux、macOS、HarmonyOS、iOS 六端可用，
-聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.9.9**。模型权重、会话、训练数据都在本机，不经过云端。
+聚合服务还能直接跑在 Docker / Kubernetes 里，版本号统一为 **0.10.0**。模型权重、会话、训练数据都在本机，不经过云端。
 
 - 推理内核：`llama.cpp`（CUDA / Vulkan / Metal / CPU）
 - 语音转写：`whisper.cpp`（macOS 改用 Voxtral 音频模型）
 - 多实例 + 统一入口网关：一个端口拿到所有模型，OpenAI 兼容
+- 标准 OpenAI 接口：`/v1/chat/completions` 与 `/v1/models` 按规范收口，
+  流式 SSE 有首包 `role`、增量 `delta`、`finish_reason: stop` 与 `[DONE]`；
+  `messages` 里多模态数组、多层嵌套 `content` 都能自动解析
+- 可直接接入 NextChat、OneAPI / New API、LobeChat、Codex CLI 等 OpenAI 兼容客户端
 - 桌面端 N 卡加速：可选 CUDA 加速包，没装包时自动用 Vulkan
 - 容器部署：Docker / Kubernetes，CPU、Vulkan、NVIDIA CUDA 三套脚本
 - 国内镜像：GitHub 不通时自动回落到 Gitee Releases（代码、安装包、自动更新）
@@ -30,13 +34,13 @@
 
 | 平台 | 状态 | 形态 |
 | --- | --- | --- |
-| Android | ✅ 0.9.9 | `arm64-v8a`，minSdk 26，原生库内置 APK |
-| Windows | ✅ 0.9.9 | 免安装 zip / MSI，自带 JRE 17，x64，可选 CUDA 加速包 |
-| Linux | ✅ 0.9.9 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17，x64 可选 CUDA 加速包 |
-| macOS | ✅ 0.9.9 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
-| Docker / Kubernetes | ✅ 0.9.9 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
-| HarmonyOS NEXT | ⚠️ 0.9.9 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
-| iOS | ✅ 0.9.9 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
+| Android | ✅ 0.10.0 | `arm64-v8a`，minSdk 26，原生库内置 APK |
+| Windows | ✅ 0.10.0 | 免安装 zip / MSI，自带 JRE 17，x64，可选 CUDA 加速包 |
+| Linux | ✅ 0.10.0 | `deb` / `rpm` / `pkg.tar.zst`，x64 与 arm64，自带 JRE 17，x64 可选 CUDA 加速包 |
+| macOS | ✅ 0.10.0 | `pkg` / `dmg`，Apple Silicon 与 Intel，自带 JRE 17，Metal |
+| Docker / Kubernetes | ✅ 0.10.0 | 聚合服务镜像：CPU / Vulkan / NVIDIA CUDA，清单与脚本随 Release 发布 |
+| HarmonyOS NEXT | ⚠️ 0.10.0 | `harmony/` ArkTS 工程，需 DevEco Studio 构建签名；HTTP 客户端 |
+| iOS | ✅ 0.10.0 | `ios/` Xcode 工程（SwiftUI），需自签；局域网/公网客户端 |
 | 鸿蒙 4 及以下 | ✅ 兼容 | 可用兼容层直接装 Android APK |
 
 各端能力（main 分支最新状态，客户端新特性随下个版本发布）：
@@ -68,6 +72,32 @@
 - Docker / K8s 没有界面，`/v1/audio/transcriptions` 与 `image_url` 都是给客户端调的接口
 - Android 的「后台运行」是前台服务（常驻通知），不是无通知的保活
 
+## 接入主流客户端
+
+聚合接口就是标准 OpenAI 接口，把地址填成 `http://<机器IP>:8080/v1`、密钥填成「服务」页生成的
+`sk-...` 就能直接用：
+
+| 客户端 / 框架 | 怎么填 |
+| --- | --- |
+| NextChat | 设置 → 自定义接口：接口地址 `http://192.168.1.23:8080`，模型填 `local` 或 `/v1/models` 里的别名 |
+| OneAPI / New API | 新建 OpenAI 渠道，BaseURL `http://192.168.1.23:8080/v1`，密钥填 API Key |
+| LobeChat | 自定义 OpenAI 服务商，代理地址 `http://192.168.1.23:8080/v1` |
+| Codex CLI | `wire_api = "chat"`，`base_url = "http://192.168.1.23:8080/v1"`（走 `chat/completions`） |
+| OpenAI SDK | `OpenAI(base_url="http://192.168.1.23:8080/v1", api_key="sk-...")` |
+
+规范差异都在网关里抹平了，客户端不用管 llama.cpp 的细节：
+
+- **流式**：首包 `delta.role = assistant`，正文只走增量 `delta.content`；每片都带
+  `finish_reason`（未结束为 `null`），结束时一定有 `finish_reason: stop` 与 `data: [DONE]`
+- **非流式**：`object: chat.completion`、`message.role`、`finish_reason` 齐全；
+  `stream_options.include_usage` 打开时，流式最后会多一片只带 `usage` 的分片
+- **多模态**：`content` 可以是字符串、`[{type:text},{type:image_url}]`，甚至多层数组，
+  网关会拍平成 llama-server 认的形状；缺 `role` 的消息按 `user` 处理
+- **联网搜索**：`web_search: true` 时即使是流式也先检索（`think` 可多轮）再把资料注入上下文，
+  然后才开始流式输出思考与答案
+- **错误**：空 `messages` → `400`（带 `param`、`code`），未知模型 → `404 model_not_found`，
+  没实例在跑 → `503`，Key 不对 → `401`
+
 ## 公网访问（可选）
 
 局域网能用就够了的话不用管这一节。需要外网时，服务端在「服务 → 公网访问」里二选一：
@@ -85,14 +115,14 @@
 
 ## 下载
 
-到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.9.9-*`：
+到 [Releases](https://github.com/wanan7379/LocalLM/releases) 取 `LocalLM-0.10.0-*`：
 
 - Android：`arm64-debug.apk`
 - Windows：`win64.zip` / `win64.msi`
 - Linux：`linux-{x64,arm64}.{deb,rpm,pkg.tar.zst}`
 - macOS：`macos-{arm64,x64}.{pkg,dmg}`
 - 桌面 N 卡加速（可选）：`cuda-win64.zip` / `cuda-linux-x64.tar.zst`
-- 容器部署材料：`locallm-container-0.9.9.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
+- 容器部署材料：`locallm-container-0.10.0.tar.gz`（Dockerfile、compose、k8s 清单与脚本）
 - 校验：`SHA256SUMS` 与 `SHA256SUMS.asc`
 
 一键安装：
@@ -130,10 +160,10 @@ curl -fsSL https://raw.githubusercontent.com/wanan7379/LocalLM/main/scripts/inst
 
 ```bash
 # 本地构建镜像（基于 Releases 的 deb），再起容器
-./deploy/scripts/docker-build.sh -v 0.9.9
+./deploy/scripts/docker-build.sh -v 0.10.0
 ./deploy/scripts/docker-run-cpu.sh        # 8080
 ./deploy/scripts/docker-run-gpu.sh        # 8081，需要 /dev/dri（Intel / AMD）
-./deploy/scripts/docker-build.sh --backend cuda -v 0.9.9
+./deploy/scripts/docker-build.sh --backend cuda -v 0.10.0
 ./deploy/scripts/docker-run-nvidia.sh     # 8082，需要 NVIDIA 驱动与 nvidia-container-toolkit
 ```
 

@@ -17,19 +17,6 @@ private struct ModelList: Decodable {
     let data: [Item]
 }
 
-private struct ChatResponse: Decodable {
-    struct Choice: Decodable {
-        struct Message: Decodable {
-            let content: String?
-            let reasoning_content: String?
-        }
-        let message: Message?
-    }
-    struct ApiError: Decodable { let message: String? }
-    let choices: [Choice]?
-    let error: ApiError?
-}
-
 private struct TranscribeResponse: Decodable {
     let text: String?
 }
@@ -119,17 +106,112 @@ struct ChatApi {
 
     static func chat(baseUrl: String, key: String, model: String, messages: [ChatMessage],
                      options: ChatOptions = ChatOptions()) async throws -> ChatReply {
+        let req = try request(baseUrl: baseUrl, key: key, model: model, messages: messages,
+                              options: options, stream: false)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let http = resp as? HTTPURLResponse
+        guard http?.statusCode == 200 else {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw NSError(domain: "LocalLM", code: http?.statusCode ?? -1,
+                          userInfo: [NSLocalizedDescriptionKey: text])
+        }
+        return try parseReply(data)
+    }
+
+    /// 流式对话：SSE 增量回调，首包 role 分片会被自动跳过；
+    /// 服务端没按 stream 回（直接给完整 JSON）时也能拿到结果
+    static func chatStream(baseUrl: String, key: String, model: String, messages: [ChatMessage],
+                           options: ChatOptions = ChatOptions(),
+                           onReasoning: @escaping (String) -> Void,
+                           onDelta: @escaping (String) -> Void) async throws -> ChatReply {
+        let req = try request(baseUrl: baseUrl, key: key, model: model, messages: messages,
+                              options: options, stream: true)
+        var content = ""
+        var reasoning = ""
+        #if canImport(FoundationNetworking)
+        // Linux 上的 Foundation 没有 bytes(for:)：先整段读完，再用同一套规则解析 SSE
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let http = resp as? HTTPURLResponse
+        let ctype = http?.value(forHTTPHeaderField: "Content-Type") ?? ""
+        if http?.statusCode != 200 || !ctype.contains("text/event-stream") {
+            guard http?.statusCode == 200 else {
+                throw NSError(domain: "LocalLM", code: http?.statusCode ?? -1,
+                              userInfo: [NSLocalizedDescriptionKey: String(data: data, encoding: .utf8) ?? ""])
+            }
+            let reply = try parseReply(data)
+            if !reply.reasoning.isEmpty { onReasoning(reply.reasoning) }
+            if !reply.content.isEmpty { onDelta(reply.content) }
+            return reply
+        }
+        for line in (String(data: data, encoding: .utf8) ?? "").components(separatedBy: "\n") {
+            if absorb(line, content: &content, reasoning: &reasoning,
+                      onReasoning: onReasoning, onDelta: onDelta) { break }
+        }
+        #else
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        let http = resp as? HTTPURLResponse
+        let ctype = http?.value(forHTTPHeaderField: "Content-Type") ?? ""
+        if http?.statusCode != 200 || !ctype.contains("text/event-stream") {
+            var data = Data()
+            for try await b in bytes { data.append(b) }
+            guard http?.statusCode == 200 else {
+                throw NSError(domain: "LocalLM", code: http?.statusCode ?? -1,
+                              userInfo: [NSLocalizedDescriptionKey: String(data: data, encoding: .utf8) ?? ""])
+            }
+            let reply = try parseReply(data)
+            if !reply.reasoning.isEmpty { onReasoning(reply.reasoning) }
+            if !reply.content.isEmpty { onDelta(reply.content) }
+            return reply
+        }
+        for try await line in bytes.lines {
+            if absorb(line, content: &content, reasoning: &reasoning,
+                      onReasoning: onReasoning, onDelta: onDelta) { break }
+        }
+        #endif
+        return ChatReply(content: content, reasoning: reasoning)
+    }
+
+    /// 解析一行 SSE 并累加；返回 true 表示这一轮结束（finish_reason / [DONE]）
+    private static func absorb(_ line: String, content: inout String, reasoning: inout String,
+                               onReasoning: (String) -> Void, onDelta: (String) -> Void) -> Bool {
+        guard line.hasPrefix("data:") else { return false }
+        let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+        if payload.isEmpty { return false }
+        if payload == "[DONE]" { return true }
+        guard let data = payload.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choice = (obj["choices"] as? [[String: Any]])?.first else { return false }
+        // 首包只有 role，没有内容
+        let delta = (choice["delta"] as? [String: Any]) ?? (choice["message"] as? [String: Any]) ?? [:]
+        let r = text(delta["reasoning_content"])
+        if !r.isEmpty {
+            reasoning += r
+            onReasoning(r)
+        }
+        let c = text(delta["content"])
+        if !c.isEmpty {
+            content += c
+            onDelta(c)
+        }
+        if let finish = choice["finish_reason"], !(finish is NSNull) { return true }
+        return false
+    }
+
+    /// 统一的请求体：两侧（流式 / 非流式）只差一个 stream 字段
+    private static func request(baseUrl: String, key: String, model: String,
+                                messages: [ChatMessage], options: ChatOptions,
+                                stream: Bool) throws -> URLRequest {
         guard let url = URL(string: baseUrl + "/chat/completions") else { throw URLError(.badURL) }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 300
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if stream { req.setValue("text/event-stream", forHTTPHeaderField: "Accept") }
         if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-
         let payload: [String: Any] = [
             "model": model,
             "messages": messages.map { encode($0) },
-            "stream": false,
+            "stream": stream,
             "temperature": options.temperature,
             "max_tokens": options.maxTokens,
             "top_p": options.topP,
@@ -145,17 +227,38 @@ struct ChatApi {
             "web_search_results": options.searchResults,
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-            let text = String(data: data, encoding: .utf8) ?? ""
-            throw NSError(domain: "LocalLM", code: (resp as? HTTPURLResponse)?.statusCode ?? -1,
-                          userInfo: [NSLocalizedDescriptionKey: text])
+        return req
+    }
+
+    /// 解析非流式响应；content 是数组（多模态/多层数组）时拍平成文本
+    private static func parseReply(_ data: Data) throws -> ChatReply {
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if let err = (obj["error"] as? [String: Any])?["message"] as? String {
+            throw NSError(domain: "LocalLM", code: -2, userInfo: [NSLocalizedDescriptionKey: err])
         }
-        let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
-        if let err = decoded.error?.message { throw NSError(domain: "LocalLM", code: -2,
-            userInfo: [NSLocalizedDescriptionKey: err]) }
-        let msg = decoded.choices?.first?.message
-        return ChatReply(content: msg?.content ?? "", reasoning: msg?.reasoning_content ?? "")
+        let message = ((obj["choices"] as? [[String: Any]])?.first)?["message"] as? [String: Any]
+        return ChatReply(content: text(message?["content"]), reasoning: text(message?["reasoning_content"]))
+    }
+
+    /// 把任意 content 值（字符串 / 多模态数组 / 多层数组）拍平成文本
+    static func text(_ value: Any?) -> String {
+        guard let value, !(value is NSNull) else { return "" }
+        if let s = value as? String { return s }
+        if let n = value as? NSNumber { return n.stringValue }
+        if let arr = value as? [Any] { return arr.map { text($0) }.filter { !$0.isEmpty }.joined(separator: "\n") }
+        if let obj = value as? [String: Any] {
+            switch (obj["type"] as? String ?? "").lowercased() {
+            case "text", "input_text", "output_text": return obj["text"] as? String ?? ""
+            case "image_url", "image", "input_image": return "[图片]"
+            case "input_audio", "audio": return "[音频]"
+            case "file", "input_file": return "[文件]"
+            default:
+                if let t = obj["text"] { return text(t) }
+                if let c = obj["content"] { return text(c) }
+                return ""
+            }
+        }
+        return ""
     }
 
     /// 语音转写：音频字节直接 POST 给网关的 /v1/audio/transcriptions（裸 body，wav/mp3/flac）

@@ -2,7 +2,7 @@
 # 把 GitHub 的 Releases 同步到 Gitee（名称、说明、附件）
 #
 #   GH_TOKEN=xxx GITEE_TOKEN=xxx ./scripts/sync-gitee-releases.sh --all
-#   GH_TOKEN=xxx GITEE_TOKEN=xxx ./scripts/sync-gitee-releases.sh -t v0.9.9
+#   GH_TOKEN=xxx GITEE_TOKEN=xxx ./scripts/sync-gitee-releases.sh -t v0.10.0
 #   ./scripts/sync-gitee-releases.sh --all --dry-run
 #   GH_TOKEN=xxx GITEE_TOKEN=xxx ./scripts/sync-gitee-releases.sh --all --relatest
 #

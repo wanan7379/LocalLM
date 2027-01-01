@@ -124,6 +124,42 @@ do {
     check("图片消息", false, "\(error)")
 }
 
+print("== 流式（SSE）")
+do {
+    let turns = [ChatMessage(role: .user, content: "你好")]
+    var pieces: [String] = []
+    var thinks: [String] = []
+    let reply = try await ChatApi.chatStream(
+        baseUrl: base, key: key, model: "alpha", messages: turns,
+        onReasoning: { thinks.append($0) },
+        onDelta: { pieces.append($0) })
+    check("流式拿到 reasoning_content", thinks.joined() == "想一想", thinks.joined())
+    check("流式增量能拼成完整正文",
+          !reply.content.isEmpty && pieces.joined() == reply.content, pieces.joined().prefix(80).description)
+    check("首包 role 分片不当作正文",
+          !reply.content.hasPrefix("assistant") && !reply.content.hasPrefix("{\"role\""),
+          reply.content.prefix(40).description)
+    check("流式内容可解析为回显", echo(reply)["model"] as? String == "alpha",
+          "\(echo(reply)["model"] ?? "nil")")
+} catch {
+    check("流式对话", false, "\(error)")
+}
+
+print("== content 拍平（多模态 / 多层数组）")
+do {
+    check("纯文本原样", ChatApi.text("你好") == "你好", ChatApi.text("你好"))
+    let parts: [Any] = [
+        ["type": "text", "text": "一段文字"],
+        ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,AAA"]],
+    ]
+    check("多模态数组拍平", ChatApi.text(parts) == "一段文字\n[图片]", ChatApi.text(parts))
+    let nested: Any = [[["type": "text", "text": "嵌套"]]]
+    check("多层数组递归拍平", ChatApi.text(nested) == "嵌套", ChatApi.text(nested))
+    check("null 判空", ChatApi.text(nil).isEmpty && ChatApi.text(NSNull()).isEmpty, ChatApi.text(nil))
+} catch {
+    check("content 拍平", false, "\(error)")
+}
+
 print("== 语音转写")
 do {
     let audio = Data("RIFFxxxxWAVEfmt ".utf8)

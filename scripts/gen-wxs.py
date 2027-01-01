@@ -5,8 +5,8 @@ import sys
 import uuid
 
 SRC = "/workspace/.vendor/pkg/LocalLM-win"
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/workspace/locallm/dist/LocalLM-0.9.9-win64.msi"
-VERSION = "0.9.9"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/workspace/locallm/dist/LocalLM-0.10.0-win64.msi"
+VERSION = "0.10.0"
 UPGRADE = "{7E1A2B34-9C5D-4F60-8A11-2D3C4B5A6E77}"
 NS = uuid.UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 LAUNCHER = "LocalLM.bat"

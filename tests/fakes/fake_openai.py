@@ -98,6 +98,25 @@ class Handler(BaseHTTPRequestHandler):
                 "seed": body.get("seed"),
                 "auth": self.headers.get("Authorization"),
             }
+            if body.get("stream"):
+                # 流式：首包只有 role，正文走增量 delta，最后给 finish_reason 与 [DONE]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                chunks = [
+                    {"choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {"reasoning_content": "想一想"}, "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {"content": json.dumps(echo, ensure_ascii=False)},
+                                  "finish_reason": None}]},
+                    {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                ]
+                for c in chunks:
+                    self.wfile.write(("data: " + json.dumps(c, ensure_ascii=False) + "\n\n").encode())
+                    self.wfile.flush()
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+                return
             self._json(200, {"choices": [{"index": 0, "message": {
                 "role": "assistant",
                 "content": json.dumps(echo, ensure_ascii=False),

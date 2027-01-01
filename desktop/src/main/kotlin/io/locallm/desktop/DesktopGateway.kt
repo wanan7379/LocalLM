@@ -196,6 +196,16 @@ object DesktopGateway {
                 writeJson(out, 200, models())
                 200
             }
+            method == "GET" && path.startsWith("/v1/models/") -> {
+                val one = model(path.removePrefix("/v1/models/"))
+                if (one != null) {
+                    writeJson(out, 200, one)
+                    200
+                } else {
+                    writeJson(out, 404, err("model not found", "invalid_request_error"))
+                    404
+                }
+            }
             method == "GET" && path in setOf("/health", "/v1/health") -> {
                 writeJson(out, 200, health())
                 200
@@ -237,6 +247,20 @@ object DesktopGateway {
             return 503
         }
         val wanted = requestedModel(body, path)
+        // 对话接口按 OpenAI 规范校验：messages 必须是数组且非空，客户端才好定位问题
+        if (path.endsWith("/chat/completions") && body.isNotEmpty()) {
+            val obj = runCatching { JSONObject(String(body, Charsets.UTF_8)) }.getOrNull()
+            if (obj != null) {
+                val msgs = obj.optJSONArray("messages")
+                if (msgs == null || msgs.length() == 0) {
+                    val e = err("you must provide a messages array with at least one message",
+                        "invalid_request_error", code = "missing_required_parameter")
+                    e.getJSONObject("error").put("param", "messages")
+                    writeJson(out, 400, e)
+                    return 400
+                }
+            }
+        }
         val inst = if (wanted.isBlank() || wanted in setOf("local", "auto", "default")) list.first()
         else MultiServer.resolve(wanted)?.takeIf { it.phase == "运行中" || it.phase == "启动中" }
         if (inst == null) {
@@ -251,9 +275,11 @@ object DesktopGateway {
             return 404
         }
         var payload = rewriteModel(body, path, inst.alias)
+        payload = normalizeMessages(payload, path)
         payload = withThinking(payload, path)
         val search = SearchTrace()
         payload = withSearch(payload, path, inst.port, search)
+        val includeUsage = includeUsageRequested(payload)
         val url = buildString {
             append("http://127.0.0.1:").append(inst.port).append(path)
             if (query.isNotEmpty()) append('?').append(query)
@@ -268,14 +294,27 @@ object DesktopGateway {
         if (MultiServer.apiKey.isNotBlank()) builder.header("Authorization", "Bearer ${MultiServer.apiKey}")
         headers["accept"]?.let { builder.header("Accept", it) }
         var started = false
+        val isChat = path.endsWith("/chat/completions")
         try {
             Engine.http.newCall(builder.build()).execute().use { resp ->
                 val code = resp.code
+                val ctype = resp.header("Content-Type") ?: "application/json; charset=utf-8"
+                // 非流式对话：补齐 OpenAI 规定的字段，content 是数组时拍平成字符串
+                if (isChat && code == 200 && method != "HEAD" && ctype.startsWith("application/json")) {
+                    val raw = resp.body?.string().orEmpty()
+                    val obj = runCatching { JSONObject(raw) }.getOrNull()
+                    val extra = search.headerValue()
+                        ?.let { listOf("X-LocalLM-Search" to it) } ?: emptyList()
+                    if (obj != null) writeJson(out, 200, normalizeChatJson(obj, inst.alias, includeUsage), extra)
+                    else writeText(out, 200, raw)
+                    return code
+                }
                 val head = StringBuilder()
                 head.append("HTTP/1.1 ").append(code).append(' ')
                     .append(resp.message.ifBlank { "OK" }).append("\r\n")
+                val streaming = isChat && code == 200 && ctype.startsWith("text/event-stream")
                 head.append("Content-Type: ")
-                    .append(resp.header("Content-Type") ?: "application/json; charset=utf-8").append("\r\n")
+                    .append(if (streaming) "text/event-stream; charset=utf-8" else ctype).append("\r\n")
                 if (code == 204 || method == "HEAD") {
                     head.append("Content-Length: 0\r\n"); common(head); head.append("\r\n")
                     out.write(head.toString().toByteArray()); out.flush()
@@ -286,13 +325,18 @@ object DesktopGateway {
                 common(head); head.append("\r\n")
                 out.write(head.toString().toByteArray()); out.flush()
                 started = true
-                resp.body?.source()?.let { src ->
-                    val buf = ByteArray(8192)
-                    while (true) {
-                        val n = src.read(buf)
-                        if (n == -1) break
-                        out.write(Integer.toHexString(n).toByteArray()); out.write(CRLF)
-                        out.write(buf, 0, n); out.write(CRLF); out.flush()
+                val src = resp.body?.source()
+                if (src != null) {
+                    if (streaming) {
+                        relayChatSse(src, out, inst.alias, includeUsage)
+                    } else {
+                        val buf = ByteArray(8192)
+                        while (true) {
+                            val n = src.read(buf)
+                            if (n == -1) break
+                            out.write(Integer.toHexString(n).toByteArray()); out.write(CRLF)
+                            out.write(buf, 0, n); out.write(CRLF); out.flush()
+                        }
                     }
                 }
                 out.write("0\r\n\r\n".toByteArray()); out.flush()
@@ -466,12 +510,8 @@ object DesktopGateway {
         searchKeys.forEach { obj.remove(it) }
         val msgs = obj.optJSONArray("messages")
         if (!flag || msgs == null) return obj.toString().toByteArray()
-        val question = (msgs.length() - 1 downTo 0)
-            .mapNotNull { msgs.optJSONObject(it) }
-            .firstOrNull { it.optString("role") == "user" }
-            ?.optString("content", "")
-            ?.takeIf { it.isNotBlank() }
-            ?: return obj.toString().toByteArray()
+        // 用户消息的 content 可能是字符串，也可能是多模态数组（甚至多层嵌套），统一拍平再当检索词
+        val question = PromptContent.lastUser(msgs).ifBlank { return obj.toString().toByteArray() }
         val think = mode == "think"
         trace.mode = if (think) "think" else "pre"
         val ctx = if (think) thinkSearch(port, msgs, question, rounds, results, trace)
@@ -543,7 +583,7 @@ object DesktopGateway {
         val recent = (msgs.length() - 4 until msgs.length())
             .mapNotNull { msgs.optJSONObject(it) }
             .filter { it.optString("role") == "user" || it.optString("role") == "assistant" }
-            .joinToString("\n") { "${it.optString("role")}：${it.optString("content", "").take(500)}" }
+            .joinToString("\n") { "${it.optString("role")}：${PromptContent.ofMessage(it).take(500)}" }
             .ifBlank { return emptyList() }
         val sys = buildString {
             append("你是检索规划助手。根据对话判断要回答还缺哪些实时资料，给出 1-3 条搜索关键词。")
@@ -588,30 +628,250 @@ object DesktopGateway {
             .distinct().take(3)
     }
 
+    // ---------------- OpenAI 规范收口 ----------------
+
+    /**
+     * messages 归一化：把多层数组、纯文本数组拍平（llama-server 只认字符串或单层多模态数组），
+     * 缺 role 的按 user 处理，content 为空但带 tool_calls 的保持 null。
+     */
+    private fun normalizeMessages(body: ByteArray, path: String): ByteArray {
+        if (body.isEmpty() || !path.endsWith("/chat/completions")) return body
+        val obj = runCatching { JSONObject(String(body, Charsets.UTF_8)) }.getOrNull() ?: return body
+        val msgs = obj.optJSONArray("messages") ?: return body
+        val out = JSONArray()
+        for (i in 0 until msgs.length()) {
+            val m = msgs.opt(i) as? JSONObject ?: continue
+            val next = JSONObject()
+            next.put("role", m.optString("role").trim().ifBlank { "user" })
+            when (val content = m.opt("content")) {
+                null, JSONObject.NULL ->
+                    if (m.has("tool_calls")) next.put("content", JSONObject.NULL)
+                is JSONArray -> {
+                    val parts = flattenParts(content)
+                    when {
+                        parts.length() == 0 -> next.put("content", "")
+                        (0 until parts.length()).all { isTextPart(parts.optJSONObject(it)) } ->
+                            next.put("content", PromptContent.text(parts))
+                        else -> next.put("content", parts)
+                    }
+                }
+                else -> next.put("content", PromptContent.text(content))
+            }
+            // name / tool_calls / tool_call_id 之类原样带上
+            m.keys().forEach { k -> if (k != "role" && k != "content") next.put(k, m.opt(k)) }
+            out.put(next)
+        }
+        obj.put("messages", out)
+        return obj.toString().toByteArray()
+    }
+
+    /** 多层数组拍成单层分片，字符串当 text 分片 */
+    private fun flattenParts(arr: JSONArray, depth: Int = 0): JSONArray {
+        val out = JSONArray()
+        if (depth > 6) return out
+        for (i in 0 until arr.length()) {
+            when (val v = arr.opt(i)) {
+                is JSONArray -> {
+                    val sub = flattenParts(v, depth + 1)
+                    for (j in 0 until sub.length()) out.put(sub.opt(j))
+                }
+                is String -> out.put(JSONObject().put("type", "text").put("text", v))
+                is JSONObject -> out.put(v)
+                null, JSONObject.NULL -> {}
+                else -> out.put(JSONObject().put("type", "text").put("text", v.toString()))
+            }
+        }
+        return out
+    }
+
+    private fun isTextPart(p: JSONObject?): Boolean {
+        if (p == null) return true
+        return when (p.optString("type").lowercase()) {
+            "", "text", "input_text", "output_text" -> true
+            else -> false
+        }
+    }
+
+    /** 客户端要求流式带 usage（`stream_options.include_usage`）时，最后补一个只带 usage 的分片 */
+    private fun includeUsageRequested(body: ByteArray): Boolean {
+        if (body.isEmpty()) return false
+        val obj = runCatching { JSONObject(String(body, Charsets.UTF_8)) }.getOrNull() ?: return false
+        return obj.optJSONObject("stream_options")?.optBoolean("include_usage", false) == true
+    }
+
+    private fun zeroUsage(): JSONObject = JSONObject()
+        .put("prompt_tokens", 0).put("completion_tokens", 0).put("total_tokens", 0)
+
+    private fun newChatId(): String =
+        "chatcmpl-" + java.util.UUID.randomUUID().toString().replace("-", "").take(24)
+
+    /**
+     * 流式分片统一收口成 OpenAI 规范：
+     * 首包下发 `role`，正文只走增量 `delta`（content 数组拍平成字符串），
+     * 每片都带 `finish_reason`（未结束为 null），结束补 `finish_reason: "stop"` 与 `data: [DONE]`。
+     */
+    private fun relayChatSse(
+        src: okio.BufferedSource,
+        out: OutputStream,
+        model: String,
+        includeUsage: Boolean,
+    ) {
+        val id = newChatId()
+        val created = System.currentTimeMillis() / 1000
+        var roleSent = false
+        var finished = false
+        var usage: JSONObject? = null
+        while (true) {
+            val line = src.readUtf8Line() ?: break
+            if (line.isBlank() || !line.startsWith("data:")) continue
+            val payload = line.removePrefix("data:").trim()
+            if (payload == "[DONE]") break
+            val chunk = runCatching { JSONObject(payload) }.getOrNull() ?: continue
+            chunk.optJSONObject("usage")?.takeIf { it.length() > 0 }?.let { usage = it }
+            val choices = chunk.optJSONArray("choices") ?: JSONArray()
+            val next = JSONArray()
+            for (i in 0 until choices.length()) {
+                val c = choices.optJSONObject(i) ?: continue
+                val inDelta = c.optJSONObject("delta") ?: c.optJSONObject("message") ?: JSONObject()
+                val delta = JSONObject()
+                // 首包必须有 role，客户端据此建立助手消息
+                val role = inDelta.optString("role").ifBlank { if (!roleSent && i == 0) "assistant" else "" }
+                if (role.isNotBlank()) {
+                    delta.put("role", role)
+                    if (i == 0) roleSent = true
+                }
+                fieldText(inDelta, "content")?.let { delta.put("content", it) }
+                fieldText(inDelta, "reasoning_content", "reasoning", "thinking")
+                    ?.let { delta.put("reasoning_content", it) }
+                listOf("tool_calls", "function_call", "refusal").forEach { k ->
+                    val v = inDelta.opt(k)
+                    if (v != null && v != JSONObject.NULL) delta.put(k, v)
+                }
+                val fr = c.opt("finish_reason")
+                val hasFinish = fr != null && fr != JSONObject.NULL && fr.toString().isNotBlank()
+                if (hasFinish) finished = true
+                next.put(
+                    JSONObject().put("index", c.optInt("index", i)).put("delta", delta)
+                        .put(
+                            "finish_reason",
+                            if (hasFinish) fr.toString().let { if (it == "null") "stop" else it }
+                            else JSONObject.NULL,
+                        ),
+                )
+            }
+            val env = envelope(chunk, id, created, model).put("choices", next)
+            if (usage != null) env.put("usage", usage)
+            sseSend(out, env)
+        }
+        if (!finished) {
+            val last = envelope(null, id, created, model).put(
+                "choices",
+                JSONArray().put(
+                    JSONObject().put("index", 0).put("delta", JSONObject()).put("finish_reason", "stop"),
+                ),
+            )
+            sseSend(out, last)
+        }
+        if (includeUsage) {
+            sseSend(
+                out,
+                envelope(null, id, created, model).put("choices", JSONArray())
+                    .put("usage", usage ?: zeroUsage()),
+            )
+        }
+        sseSendRaw(out, "[DONE]")
+    }
+
+    private fun envelope(src: JSONObject?, id: String, created: Long, model: String): JSONObject =
+        JSONObject()
+            .put("id", src?.optString("id")?.ifBlank { id } ?: id)
+            .put("object", "chat.completion.chunk")
+            .put("created", src?.optLong("created", created)?.takeIf { it > 0 } ?: created)
+            .put("model", src?.optString("model")?.ifBlank { model } ?: model)
+
+    /** 取分片里的正文：字符串、多模态数组、多层嵌套都能读成字符串 */
+    private fun fieldText(obj: JSONObject, vararg keys: String): String? {
+        keys.forEach { k ->
+            if (!obj.has(k)) return@forEach
+            val v = obj.opt(k)
+            if (v == null || v == JSONObject.NULL) return@forEach
+            val t = PromptContent.text(v)
+            if (t.isNotBlank()) return t
+        }
+        return null
+    }
+
+    private fun sseSend(out: OutputStream, obj: JSONObject) = sseSendRaw(out, obj.toString())
+
+    private fun sseSendRaw(out: OutputStream, payload: String) {
+        val bytes = "data: $payload\n\n".toByteArray(Charsets.UTF_8)
+        out.write(Integer.toHexString(bytes.size).toByteArray())
+        out.write(CRLF)
+        out.write(bytes)
+        out.write(CRLF)
+        out.flush()
+    }
+
+    /** 非流式响应补齐 object / id / message.role / finish_reason，content 数组拍平成字符串 */
+    private fun normalizeChatJson(obj: JSONObject, model: String, includeUsage: Boolean): JSONObject {
+        if (obj.has("error")) return obj
+        if (obj.optString("id").isBlank()) obj.put("id", newChatId())
+        obj.put("object", "chat.completion")
+        if (!obj.has("created")) obj.put("created", System.currentTimeMillis() / 1000)
+        if (obj.optString("model").isBlank()) obj.put("model", model)
+        val choices = obj.optJSONArray("choices")
+        if (choices != null) {
+            for (i in 0 until choices.length()) {
+                val c = choices.optJSONObject(i) ?: continue
+                val msg = c.optJSONObject("message") ?: JSONObject().put("role", "assistant")
+                if (msg.optString("role").isBlank()) msg.put("role", "assistant")
+                val content = msg.opt("content")
+                if (content is JSONArray) msg.put("content", PromptContent.text(content))
+                c.put("message", msg)
+                val fr = c.opt("finish_reason")
+                val hasFinish = fr != null && fr != JSONObject.NULL && fr.toString().isNotBlank()
+                if (!hasFinish) {
+                    val tools = msg.optJSONArray("tool_calls")
+                    c.put("finish_reason", if (tools != null && tools.length() > 0) "tool_calls" else "stop")
+                }
+            }
+            obj.put("choices", choices)
+        }
+        if (includeUsage && !obj.has("usage")) obj.put("usage", zeroUsage())
+        return obj
+    }
+
     private fun models(): JSONObject {
         val created = System.currentTimeMillis() / 1000
         val arr = JSONArray()
-        MultiServer.running().forEach { inst ->
-            val bytes = inst.model.length()
-            arr.put(
-                JSONObject().put("id", inst.alias).put("object", "model").put("created", created)
-                    .put("owned_by", "locallm").put("root", inst.model.name).put("port", inst.port)
-                    .put(
-                        "locallm",
-                        JSONObject().put("vision", inst.vision).put("gpu", inst.gpu)
-                            .put("backend", if (inst.gpu) Engine.gpuBackend() else "cpu")
-                            .put("ctx", MultiServer.ctx)
-                            .put("quant", Engine.quantOf(inst.model.name))
-                            .put("params", Engine.paramsOf(inst.model.name))
-                            .put("size_bytes", bytes)
-                            .put("size", Engine.sizeLabel(bytes))
-                            .put("trainable", Engine.trainableOf(inst.model.name))
-                            .put("reasoning", true).put("web_search", true)
-                            .put("web_search_modes", JSONArray(listOf("pre", "think"))),
-                    ),
-            )
-        }
+        MultiServer.running().forEach { inst -> arr.put(modelJson(inst, created)) }
         return JSONObject().put("object", "list").put("data", arr)
+    }
+
+    /** 单个模型对象，字段按 OpenAI /v1/models 规范：id / object / created / owned_by */
+    private fun modelJson(inst: MultiServer.Instance, created: Long): JSONObject {
+        val bytes = inst.model.length()
+        return JSONObject().put("id", inst.alias).put("object", "model").put("created", created)
+            .put("owned_by", "locallm").put("root", inst.model.name).put("port", inst.port)
+            .put(
+                "locallm",
+                JSONObject().put("vision", inst.vision).put("gpu", inst.gpu)
+                    .put("backend", if (inst.gpu) Engine.gpuBackend() else "cpu")
+                    .put("ctx", MultiServer.ctx)
+                    .put("quant", Engine.quantOf(inst.model.name))
+                    .put("params", Engine.paramsOf(inst.model.name))
+                    .put("size_bytes", bytes)
+                    .put("size", Engine.sizeLabel(bytes))
+                    .put("trainable", Engine.trainableOf(inst.model.name))
+                    .put("reasoning", true).put("web_search", true)
+                    .put("web_search_modes", JSONArray(listOf("pre", "think"))),
+            )
+    }
+
+    /** GET /v1/models/<id>：部分客户端（LobeChat、OneAPI 渠道检测）会单独取一个模型 */
+    private fun model(id: String): JSONObject? {
+        val inst = MultiServer.running().firstOrNull { it.alias.equals(id, true) } ?: return null
+        return modelJson(inst, System.currentTimeMillis() / 1000)
     }
 
     private fun health(): JSONObject = JSONObject()
@@ -627,6 +887,7 @@ object DesktopGateway {
     private fun isPublic(method: String, path: String): Boolean {
         if (method != "GET" && method != "HEAD") return false
         return path == "/" || path == "/v1" || path == "/models" || path == "/v1/models" ||
+            path.startsWith("/v1/models/") ||
             path == "/health" || path == "/v1/health"
     }
 
@@ -650,12 +911,13 @@ object DesktopGateway {
         sb.append("Cache-Control: no-cache\r\nConnection: keep-alive\r\n")
     }
 
-    private fun writeJson(out: OutputStream, code: Int, obj: JSONObject) {
+    private fun writeJson(out: OutputStream, code: Int, obj: JSONObject, extra: List<Pair<String, String>> = emptyList()) {
         val bytes = obj.toString().toByteArray()
         val sb = StringBuilder()
         sb.append("HTTP/1.1 ").append(code).append(' ').append(if (code == 200) "OK" else "ERR").append("\r\n")
         sb.append("Content-Type: application/json; charset=utf-8\r\n")
         sb.append("Content-Length: ").append(bytes.size).append("\r\n")
+        extra.forEach { (k, v) -> sb.append(k).append(": ").append(v).append("\r\n") }
         common(sb); sb.append("\r\n")
         out.write(sb.toString().toByteArray()); out.write(bytes); out.flush()
     }

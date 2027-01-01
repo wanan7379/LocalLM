@@ -113,6 +113,28 @@ def echo_of(text):
         return {}
 
 
+def sse_events(text):
+    """把 SSE 正文里的每个 data: 分片解析成对象（跳过 [DONE]）"""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            out.append(json.loads(payload))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def first_choice(obj):
+    choices = obj.get("choices") or []
+    return choices[0] if choices else {}
+
+
 def multipart(fields, files):
     boundary = "----locallmtest"
     out = b""
@@ -255,14 +277,107 @@ def main():
               nf["status"] == 404 and (nf["json"].get("error") or {}).get("code") == "model_not_found",
               nf["text"][:300])
 
-        print("== 流式透传")
+        print("== 流式透传（SSE 按 OpenAI 规范收口）")
         s = chat(port, "alpha", stream=True)
         check("SSE 状态 200", s["status"] == 200, str(s["status"]))
         check("SSE 使用 chunked", (s["headers"].get("Transfer-Encoding") or "").lower() == "chunked",
               str(s["headers"]))
         check("SSE 含 reasoning_content 分片", '"reasoning_content"' in s["text"], s["text"][:200])
-        check("SSE 以 [DONE] 收尾", "[DONE]" in s["text"], s["text"][-120:])
+        check("SSE 以 [DONE] 收尾", s["text"].rstrip().endswith("data: [DONE]"), s["text"][-120:])
         check("SSE 内容可解析", echo_of(s["text"]).get("alias") == "alpha", s["text"][:300])
+        events = sse_events(s["text"])
+        check("分片 object 为 chat.completion.chunk",
+              bool(events) and all(e.get("object") == "chat.completion.chunk" for e in events),
+              json.dumps(events[:1], ensure_ascii=False)[:300])
+        check("首包下发 role=assistant",
+              (first_choice(events[0]).get("delta") or {}).get("role") == "assistant" if events else False,
+              json.dumps(events[:1], ensure_ascii=False)[:300])
+        check("每个分片都带 finish_reason 字段",
+              bool(events) and all("finish_reason" in first_choice(e) for e in events),
+              json.dumps(events[-1:], ensure_ascii=False)[:300])
+        check("结束分片 finish_reason=stop",
+              any(first_choice(e).get("finish_reason") == "stop" for e in events),
+              json.dumps([first_choice(e).get("finish_reason") for e in events])[:300])
+        check("分片带 id 与 created",
+              bool(events) and bool(events[0].get("id")) and isinstance(events[0].get("created"), int)
+              and events[0].get("model") == "alpha", json.dumps(events[:1], ensure_ascii=False)[:300])
+
+        su = chat(port, "alpha", stream=True, extra={"stream_options": {"include_usage": True}})
+        evu = sse_events(su["text"])
+        check("include_usage 时最后补 usage 分片",
+              bool(evu) and evu[-1].get("usage") is not None and evu[-1].get("choices") == [],
+              json.dumps(evu[-1:], ensure_ascii=False)[:300])
+
+        print("== 非流式响应规范")
+        ns = chat(port, "alpha")
+        nc = first_choice(ns.get("json") or {})
+        check("object=chat.completion", (ns.get("json") or {}).get("object") == "chat.completion",
+              ns["text"][:200])
+        check("message.role=assistant", (nc.get("message") or {}).get("role") == "assistant",
+              json.dumps(nc, ensure_ascii=False)[:200])
+        check("finish_reason=stop", nc.get("finish_reason") == "stop",
+              json.dumps(nc, ensure_ascii=False)[:200])
+        check("响应带 id 与 created",
+              bool((ns.get("json") or {}).get("id")) and isinstance((ns.get("json") or {}).get("created"), int),
+              ns["text"][:200])
+
+        print("== messages / content 兼容")
+        auth = {"Authorization": f"Bearer {KEY}"}
+
+        def post_chat(payload):
+            return req(port, "POST", "/v1/chat/completions", payload, auth)
+
+        nested = post_chat({
+            "model": "alpha", "messages": [
+                {"role": "user", "content": [[{"type": "text", "text": "嵌套数组问句"}]]},
+            ],
+        })
+        msgs_n = echo_of(nested["text"]).get("messages") or []
+        check("多层数组 content 拍平成字符串",
+              bool(msgs_n) and msgs_n[-1].get("content") == "嵌套数组问句", json.dumps(msgs_n, ensure_ascii=False)[:300])
+
+        multi = post_chat({
+            "model": "alpha", "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "这张图是什么"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
+                ],
+            }],
+        })
+        parts = (echo_of(multi["text"]).get("messages") or [{}])[-1].get("content")
+        check("多模态数组原样保留",
+              isinstance(parts, list) and len(parts) == 2 and parts[0].get("type") == "text",
+              str(parts)[:300])
+
+        no_role = post_chat({"model": "alpha", "messages": [{"content": "没有 role"}]})
+        msgs_r = echo_of(no_role["text"]).get("messages") or []
+        check("缺 role 时按 user 补",
+              bool(msgs_r) and msgs_r[-1].get("role") == "user", json.dumps(msgs_r, ensure_ascii=False)[:200])
+
+        empty_msgs = post_chat({"model": "alpha", "messages": []})
+        check("空 messages 返回 400 + param=messages",
+              empty_msgs["status"] == 400
+              and ((empty_msgs.get("json") or {}).get("error") or {}).get("param") == "messages",
+              empty_msgs["text"][:300])
+
+        one_model = req(port, "GET", "/v1/models/alpha")
+        check("GET /v1/models/<id> 返回单个模型",
+              one_model["status"] == 200 and (one_model.get("json") or {}).get("id") == "alpha",
+              one_model["text"][:200])
+        check("模型对象字段符合规范",
+              (one_model.get("json") or {}).get("object") == "model"
+              and bool((one_model.get("json") or {}).get("owned_by")), one_model["text"][:200])
+
+        print("== 流式 + 联网搜索")
+        sw = chat(port, "alpha", stream=True, extra={"web_search": True})
+        check("流式下联网搜索仍 200", sw["status"] == 200, sw["text"][:200])
+        check("流式响应带 X-LocalLM-Search 头",
+              (sw["headers"].get("X-LocalLM-Search") or "").startswith("mode="),
+              sw["headers"].get("X-LocalLM-Search") or str(sw["headers"]))
+        check("流式仍按规范收尾（finish_reason + [DONE]）",
+              any(first_choice(e).get("finish_reason") == "stop" for e in sse_events(sw["text"]))
+              and sw["text"].rstrip().endswith("data: [DONE]"), sw["text"][-160:])
 
         print("== 联网搜索")
         ws = chat(port, "alpha", extra={"web_search": True})
@@ -324,6 +439,7 @@ def main():
               str(opt["headers"]))
 
         print("== 链路日志")
+        time.sleep(0.3)  # 网关是响应写完才记日志，给最后那个 OPTIONS 一点落库时间
         auth = {"Authorization": f"Bearer {KEY}"}
         lg = req(port, "GET", "/v1/logs", headers=auth)
         rows = (lg.get("json") or {}).get("data") or []

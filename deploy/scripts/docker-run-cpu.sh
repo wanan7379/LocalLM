@@ -5,12 +5,12 @@
 #   ./deploy/scripts/docker-run-cpu.sh
 #   ./deploy/scripts/docker-run-cpu.sh -p 8090 -m /srv/locallm -k my-secret
 #   ./deploy/scripts/docker-run-cpu.sh --no-build      # 镜像已存在，跳过构建
-#   ./deploy/scripts/docker-run-cpu.sh -v 0.9.8
+#   ./deploy/scripts/docker-run-cpu.sh -v 0.9.9
 #
 # 模型：放进宿主机目录（-m 指定）或用命名卷，之后 docker cp 进去。
 set -euo pipefail
 
-VERSION="${LOCALLM_VERSION:-0.9.8}"
+VERSION="${LOCALLM_VERSION:-0.9.9}"
 NAME="locallm"
 PORT="8080"
 IMAGE=""

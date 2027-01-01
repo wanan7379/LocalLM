@@ -5,11 +5,11 @@
 # Engine 会优先使用 bin/llama-server-cuda，所以 GPU 开关打开即为 CUDA 推理。
 #
 # 构建（首次会现场编译 llama.cpp，耗时较久；只支持 x86_64）：
-#   docker build -f deploy/docker/Dockerfile.nvidia -t locallm:0.9.8-cuda --build-arg VERSION=0.9.8 .
-#   ./deploy/scripts/docker-build.sh --backend cuda -v 0.9.8
+#   docker build -f deploy/docker/Dockerfile.nvidia -t locallm:0.9.9-cuda --build-arg VERSION=0.9.9 .
+#   ./deploy/scripts/docker-build.sh --backend cuda -v 0.9.9
 #
 # 运行（宿主机需 NVIDIA 驱动 + nvidia-container-toolkit）：
-#   docker run --gpus all -p 8082:8080 -v locallm-nvidia-data:/data locallm:0.9.8-cuda
+#   docker run --gpus all -p 8082:8080 -v locallm-nvidia-data:/data locallm:0.9.9-cuda
 #   ./deploy/scripts/docker-run-nvidia.sh
 #
 # arm64（Jetson）需要自行换 nvidia/cuda 的 arm64 基础镜像并调整 CUDA 架构。
@@ -48,7 +48,7 @@ RUN cmake -S /src/llama.cpp -B /src/build -G Ninja \
 
 FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu24.04
 
-ARG VERSION=0.9.8
+ARG VERSION=0.9.9
 ARG DEB_URL=https://github.com/wanan7379/LocalLM/releases/download/v${VERSION}/LocalLM-${VERSION}-linux-x64.deb
 
 ENV DEBIAN_FRONTEND=noninteractive \

@@ -1,6 +1,7 @@
 package io.locallm.app.engine
 
 import io.locallm.app.App
+import io.locallm.app.train.TrainManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,6 +12,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -281,8 +283,87 @@ object Gateway {
                 writeJson(out, 200, logList(query))
                 200
             }
+            method == "GET" && path in setOf("/v1/train", "/train") -> {
+                writeJson(out, 200, TrainManager.statusJson())
+                200
+            }
+            method == "POST" && path in setOf("/v1/train", "/train") -> trainStart(body, out)
+            method == "POST" && path in setOf("/v1/train/stop", "/train/stop") -> {
+                TrainManager.cancel()
+                writeJson(out, 200, TrainManager.statusJson())
+                200
+            }
             else -> forward(method, path, query, headers, body, out)
         }
+    }
+
+    /**
+     * POST /v1/train：远程启动端上训练。
+     *
+     * 请求体：`{"model":"基座","urls":["https://..."],"files":["a.txt"],"text":"正文",
+     *           "epochs":1,"ctx":512,"lr":"1e-4","optimizer":"sgd","seed":42,
+     *           "threads":0,"chunk_chars":600,"chunks_per_page":20}`
+     *
+     * 训练会占满 CPU/内存，所以先把运行中的实例停掉；进度用 GET /v1/train 轮询。
+     */
+    private fun trainStart(body: ByteArray, out: OutputStream): Int {
+        val obj = try {
+            JSONObject(String(body, Charsets.UTF_8))
+        } catch (_: Exception) {
+            writeJson(out, 400, badRequest("invalid JSON body"))
+            return 400
+        }
+        val wanted = obj.optString("model", "")
+        val models = ModelStore.list()
+        val base = if (wanted.isBlank() || wanted in setOf("local", "auto", "default")) {
+            ModelStore.active()
+        } else {
+            models.firstOrNull {
+                it.name == wanted || it.file.name == wanted || it.file.nameWithoutExtension == wanted
+            }?.file
+        }
+        if (base == null) {
+            writeJson(out, 404, notFound())
+            return 404
+        }
+        if (!ModelStore.isChatModel(base)) {
+            writeJson(out, 400, badRequest("${base.name} 不是对话模型，不能作为训练基座", "model"))
+            return 400
+        }
+        val urls = (0 until (obj.optJSONArray("urls")?.length() ?: 0))
+            .mapNotNull { obj.optJSONArray("urls")?.optString(it)?.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+        // files 可以写服务端绝对路径，也可以只写导入到 datasets/upload 里的文件名
+        val files = (0 until (obj.optJSONArray("files")?.length() ?: 0))
+            .mapNotNull { i -> obj.optJSONArray("files")?.optString(i)?.trim()?.takeIf { it.isNotEmpty() } }
+            .mapNotNull { name ->
+                val direct = File(name)
+                when {
+                    direct.isFile -> direct
+                    File(TrainManager.corpusDir(), name).isFile -> File(TrainManager.corpusDir(), name)
+                    else -> null
+                }
+            }
+        val text = obj.optString("text", "")
+        if (urls.isEmpty() && files.isEmpty() && text.length < 40) {
+            writeJson(out, 400, badRequest("需要 urls / files / text 中至少一种语料来源", "urls"))
+            return 400
+        }
+        ServerManager.stopAll()
+        if (!TrainManager.start(base, urls, files, text, TrainManager.parseOptions(obj))) {
+            writeJson(out, 409, badRequest("已有训练在跑，先 POST /v1/train/stop"))
+            return 409
+        }
+        writeJson(out, 202, TrainManager.statusJson())
+        return 202
+    }
+
+    /** OpenAI 风格的 400：带 param，客户端能直接指出是哪一项写错了 */
+    private fun badRequest(message: String, param: String = ""): JSONObject {
+        val e = JSONObject().put("message", message).put("type", "invalid_request_error")
+        if (param.isNotEmpty()) e.put("param", param)
+        return JSONObject().put("error", e)
     }
 
     /** 链路日志查询：`?limit=50` 只取最近若干条；需要鉴权，避免局域网里被随便看 */
@@ -978,7 +1059,7 @@ object Gateway {
         .put("name", "LocalLM gateway")
         .put("version", io.locallm.app.BuildConfig.VERSION_NAME)
         .put("models", ServerManager.instances.value.count { it.running })
-        .put("endpoints", org.json.JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/logs")))
+        .put("endpoints", org.json.JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/logs", "/v1/train")))
 
     private fun notFound(): JSONObject = JSONObject().put(
         "error",

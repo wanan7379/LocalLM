@@ -5,10 +5,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * 桌面端训练参数：写 `<root>/train-params.json`，重启后还在。
- * 与 Android 的 TrainManager 对齐（llama-finetune 全参微调），平台没内置训练器时
+ * 与 Android 的 TrainParams 对齐（llama-finetune 全参微调），平台没内置训练器时
  * 可以用 `trainerPath` 指向自己的二进制。
  */
 object TrainParams {
@@ -81,8 +82,78 @@ object TrainParams {
     /** 训练线程数：0 表示按 CPU 核数 */
     fun threadCount(): Int = if (threads > 0) threads else MultiServer.defaultThreads()
 
+    fun summary(): String = options().summary()
+
+    /** 当前界面上这套参数，交给 Trainer / TrainJob 用 */
+    fun options(): TrainOptions = TrainOptions(
+        epochs = epochs,
+        ctxSize = ctxSize,
+        learningRate = learningRate,
+        optimizer = optimizer,
+        seed = seed,
+        threads = threads,
+        chunkChars = chunkChars,
+        chunksPerPage = chunksPerPage,
+    )
+}
+
+/**
+ * 一次训练的完整参数快照：
+ * 界面用 [TrainParams] 里的值，`/v1/train` 接口可以按请求覆盖（不写回界面参数）。
+ */
+data class TrainOptions(
+    val epochs: Int = 1,
+    val ctxSize: Int = 512,
+    val learningRate: String = "1e-4",
+    val optimizer: String = "sgd",
+    val seed: Int = 42,
+    val threads: Int = 0,
+    val chunkChars: Int = 600,
+    val chunksPerPage: Int = 20,
+) {
+
+    fun threadCount(): Int = if (threads > 0) threads else MultiServer.defaultThreads()
+
+    /** 把越界值收回来，接口传什么都不会把训练器参数写坏 */
+    fun clamped(): TrainOptions = copy(
+        epochs = epochs.coerceIn(1, 20),
+        ctxSize = ctxSize.coerceIn(128, 4096),
+        learningRate = if (learningRate.matches(Regex("-?[0-9.eE+-]+"))) learningRate else "1e-4",
+        optimizer = if (optimizer.lowercase() in setOf("sgd", "adamw")) optimizer.lowercase() else "sgd",
+        seed = seed.coerceIn(-1, 1_000_000),
+        threads = threads.coerceIn(0, 256),
+        chunkChars = chunkChars.coerceIn(200, 2000),
+        chunksPerPage = chunksPerPage.coerceIn(1, 200),
+    )
+
     fun summary(): String =
         "$epochs 轮 · ctx $ctxSize · $optimizer · lr $learningRate · seed $seed · ${threadCount()} 线程"
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("epochs", epochs)
+        .put("ctx", ctxSize)
+        .put("lr", learningRate)
+        .put("optimizer", optimizer)
+        .put("seed", seed)
+        .put("threads", threads)
+        .put("chunk_chars", chunkChars)
+        .put("chunks_per_page", chunksPerPage)
+        .put("thread_count", threadCount())
+
+    companion object {
+
+        /** 请求体里的参数覆盖到默认值上；没写的字段保持默认 */
+        fun fromJson(body: JSONObject, base: TrainOptions = TrainParams.options()): TrainOptions = base.copy(
+            epochs = body.optInt("epochs", base.epochs),
+            ctxSize = body.optInt("ctx", body.optInt("ctx_size", base.ctxSize)),
+            learningRate = body.optString("lr", body.optString("learning_rate", base.learningRate)),
+            optimizer = body.optString("optimizer", base.optimizer),
+            seed = body.optInt("seed", base.seed),
+            threads = body.optInt("threads", base.threads),
+            chunkChars = body.optInt("chunk_chars", base.chunkChars),
+            chunksPerPage = body.optInt("chunks_per_page", base.chunksPerPage),
+        ).clamped()
+    }
 }
 
 /** 一次训练的进度：由训练器输出解析而来 */
@@ -100,7 +171,7 @@ data class TrainProgress(
 object TrainLog {
 
     private val dataRe = Regex("""data=(\d+)/(\d+)""")
-    private val lossRe = Regex("""loss=([\d.]+)""")
+    private val lossRe = Regex("""loss=([\d.eE+-]+)""")
 
     /**
      * 返回新的进度；这行没有新信息就返回 null。
@@ -174,20 +245,20 @@ object Trainer {
     fun isF32(base: File): Boolean = Engine.quantOf(base.name) == "F32"
 
     /** llama-finetune 的参数表（Windows 与 Linux 同名二进制，参数一致） */
-    fun args(exe: File, base: File, corpus: File, out: File): List<String> = listOf(
+    fun args(exe: File, base: File, corpus: File, out: File, opts: TrainOptions): List<String> = listOf(
         exe.absolutePath,
         "-m", base.absolutePath,
         "-f", corpus.absolutePath,
         "-o", out.absolutePath,
-        "-c", TrainParams.ctxSize.toString(),
-        "-b", TrainParams.ctxSize.toString(),
-        "-ub", TrainParams.ctxSize.toString(),
-        "-t", TrainParams.threadCount().toString(),
-        "--epochs", TrainParams.epochs.toString(),
-        "-opt", TrainParams.optimizer,
-        "-lr", TrainParams.learningRate,
+        "-c", opts.ctxSize.toString(),
+        "-b", opts.ctxSize.toString(),
+        "-ub", opts.ctxSize.toString(),
+        "-t", opts.threadCount().toString(),
+        "--epochs", opts.epochs.toString(),
+        "-opt", opts.optimizer,
+        "-lr", opts.learningRate,
         "-val-split", "0.0",
-        "--seed", TrainParams.seed.toString(),
+        "--seed", opts.seed.toString(),
     )
 
     /** 跑一次训练，日志逐行回调，进度按输出解析；返回退出码 */
@@ -195,6 +266,7 @@ object Trainer {
         base: File,
         corpus: File,
         out: File,
+        opts: TrainOptions,
         onLog: (String) -> Unit,
         onProgress: (TrainProgress) -> Unit,
     ): Int {
@@ -204,7 +276,7 @@ object Trainer {
             return -1
         }
         out.parentFile?.mkdirs()
-        val args = args(exe, base, corpus, out)
+        val args = args(exe, base, corpus, out, opts)
         onLog("执行：${args.joinToString(" ")}")
         val log = File(Engine.logsDir, "finetune-${System.currentTimeMillis()}.log")
         lastLog = log.absolutePath
@@ -218,7 +290,7 @@ object Trainer {
                 lines.forEach { line ->
                     onLog(line)
                     runCatching { log.appendText(line + "\n") }
-                    val next = TrainLog.parse(line, prev, TrainParams.epochs.coerceAtLeast(1))
+                    val next = TrainLog.parse(line, prev, opts.epochs.coerceAtLeast(1))
                     if (next != null) {
                         prev = next
                         onProgress(next)
@@ -236,7 +308,7 @@ object Trainer {
     }
 
     /** 把量化基座转成 F32 可训练权重；返回是否成功 */
-    fun toF32(base: File, out: File, onLog: (String) -> Unit): Boolean {
+    fun toF32(base: File, out: File, threads: Int, onLog: (String) -> Unit): Boolean {
         val exe = quantizer()
         if (exe == null) {
             onLog("找不到量化器 · $quantizerHint")
@@ -250,7 +322,7 @@ object Trainer {
             base.absolutePath,
             out.absolutePath,
             "F32",
-            TrainParams.threadCount().toString(),
+            threads.toString(),
         )
         onLog("执行：${args.joinToString(" ")}")
         return try {
@@ -276,4 +348,178 @@ object Trainer {
         proc = null
         running = false
     }
+}
+
+/**
+ * 一次训练任务：界面（训练页）与 `/v1/train` 接口共用同一份流水线。
+ *
+ * 本地文件 / 链接 / 直接粘贴的文本 → 清洗切段 → 语料太少直接报错 →
+ * (量化基座先转 F32) → llama-finetune 全参微调 → 产出 `trained-*.gguf`。
+ */
+object TrainJob {
+
+    const val IDLE = "idle"
+    const val PREPARE = "prepare"
+    const val DATASET = "dataset"
+    const val TRAINING = "training"
+    const val DONE = "done"
+    const val ERROR = "error"
+    const val CANCELLED = "cancelled"
+
+    var running by mutableStateOf(false)
+        private set
+    var stage by mutableStateOf(IDLE)
+        private set
+    var message by mutableStateOf("")
+        private set
+    var log by mutableStateOf("")
+        private set
+    var progress by mutableStateOf(TrainProgress())
+        private set
+    /** 最后一次失败的原因（成功时是 null）；不叫 error，避免和 Kotlin 的 error() 撞名 */
+    var failure by mutableStateOf<String?>(null)
+        private set
+    var output by mutableStateOf<String?>(null)
+        private set
+    var pages by mutableStateOf(0)
+        private set
+    var chars by mutableStateOf(0)
+        private set
+    var options by mutableStateOf(TrainOptions())
+        private set
+
+    private var worker: Thread? = null
+
+    /** 启动一次训练；返回 false 表示已有训练在跑（接口回 409） */
+    fun start(
+        base: File,
+        files: List<File>,
+        urls: List<String>,
+        text: String,
+        opts: TrainOptions = TrainParams.options(),
+    ): Boolean {
+        if (running) return false
+        val o = opts.clamped()
+        options = o
+        running = true
+        stage = PREPARE
+        failure = null
+        output = null
+        pages = 0
+        chars = 0
+        progress = TrainProgress()
+        log = ""
+        message = "准备中…"
+        worker = Thread({ pipeline(base, files, urls, text, o) }, "train-job").apply {
+            isDaemon = true
+            start()
+        }
+        return true
+    }
+
+    fun stop() {
+        Trainer.stop()
+    }
+
+    /** 界面预检失败时把原因写进日志框（不启动任务） */
+    fun note(line: String) {
+        log = (log + line + "\n").takeLast(8000)
+    }
+
+    private fun pipeline(base: File, files: List<File>, urls: List<String>, text: String, opts: TrainOptions) {
+        val started = System.currentTimeMillis()
+        fun say(line: String) {
+            log = (log + line + "\n").takeLast(8000)
+        }
+        runCatching {
+            say("基座：${base.name}（${Engine.sizeLabel(base.length())}）")
+            say("参数：${opts.summary()}")
+            // 1. 训练必须是 F32 权重，不是就先转
+            val trainable = if (Trainer.isF32(base)) {
+                say("基座已是 F32，直接训练")
+                base
+            } else {
+                val f32 = File(Engine.root, "cache/${base.nameWithoutExtension}-f32.gguf")
+                if (f32.exists() && f32.length() > base.length() / 2) {
+                    say("复用已转换的 F32 权重：${f32.name}")
+                    f32
+                } else {
+                    f32.delete()
+                    message = "转换为 F32 可训练权重…"
+                    say("基座不是 F32，先转成可训练权重…")
+                    if (!Trainer.toF32(base, f32, opts.threadCount()) { say(it) }) {
+                        error("F32 转换失败：指定 llama-quantize，或换一个 F32 基座")
+                    }
+                    f32
+                }
+            }
+            // 2. 收集语料：本地文件 → 链接 → 粘贴文本
+            stage = DATASET
+            message = "收集语料…"
+            val sources = ArrayList<Corpus.Source>()
+            sources.addAll(Corpus.readFiles(files) { say(it) })
+            if (urls.isNotEmpty()) sources.addAll(Corpus.crawl(urls) { say(it) })
+            if (text.length >= 40) {
+                sources.add(Corpus.Source("粘贴文本", text))
+                say("粘贴文本 ${text.length} 字符")
+            }
+            if (sources.isEmpty()) error("没有可用的语料来源：加本地文件、链接，或粘贴一段正文")
+            pages = sources.size
+            val corpus = Corpus.build(sources, opts.chunkChars, opts.chunksPerPage)
+            chars = corpus.chars
+            say("语料 ${corpus.chars} 字符 / ${corpus.chunks} 段 → ${corpus.file.name}")
+            // 3. 训练
+            stage = TRAINING
+            message = "训练中…"
+            val out = File(Engine.modelsDir, "trained-${System.currentTimeMillis()}.gguf")
+            val code = Trainer.run(
+                trainable,
+                corpus.file,
+                out,
+                opts,
+                onLog = { say(it) },
+                onProgress = { pr ->
+                    progress = pr
+                    message = "训练中：epoch ${pr.epoch + 1}/${opts.epochs}"
+                },
+            )
+            if (Trainer.cancelled) {
+                stage = CANCELLED
+                message = "已停止（原基座未改动）"
+                say("已停止（原基座未改动）")
+                return@runCatching
+            }
+            if (code != 0) error("训练进程退出码 $code（日志：${Trainer.lastLog}）")
+            if (!out.exists() || out.length() == 0L) error("没有生成模型文件")
+            val secs = (System.currentTimeMillis() - started) / 1000
+            progress = progress.copy(epoch = opts.epochs, frac = 1f, percent = 100f)
+            output = out.absolutePath
+            stage = DONE
+            message = "训练完成：${out.name}"
+            say("训练完成：${out.name}（${Engine.sizeLabel(out.length())}，用时 ${secs}s）")
+            say("已加入模型列表，到「服务」页添加并启动即可")
+        }.onFailure { e ->
+            failure = e.message
+            stage = ERROR
+            message = "失败：${e.message}"
+            log += "\n失败：${e.message}"
+        }
+        running = false
+        worker = null
+    }
+
+    /** 训练状态的 JSON：与 Android 端字段一致，远程客户端只认这一份 */
+    fun statusJson(): JSONObject = JSONObject()
+        .put("object", "train.status")
+        .put("stage", stage)
+        .put("busy", running)
+        .put("progress", progress.percent.roundToInt())
+        .put("message", message)
+        .put("loss", progress.loss ?: JSONObject.NULL)
+        .put("pages", pages)
+        .put("chars", chars)
+        .put("output", output ?: JSONObject.NULL)
+        .put("error", failure ?: JSONObject.NULL)
+        .put("options", options.toJson())
+        .put("log", log)
 }

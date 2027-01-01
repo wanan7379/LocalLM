@@ -216,8 +216,80 @@ object DesktopGateway {
             }
             method == "POST" && path in setOf("/v1/audio/transcriptions", "/audio/transcriptions") ->
                 transcribe(headers, query, body, out)
+            method == "GET" && path in setOf("/v1/train", "/train") -> {
+                writeJson(out, 200, TrainJob.statusJson())
+                200
+            }
+            method == "POST" && path in setOf("/v1/train", "/train") -> trainStart(body, out)
+            method == "POST" && path in setOf("/v1/train/stop", "/train/stop") -> {
+                TrainJob.stop()
+                writeJson(out, 200, TrainJob.statusJson())
+                200
+            }
             else -> forward(method, path, query, headers, body, out)
         }
+    }
+
+    /**
+     * POST /v1/train：远程启动本机训练，iOS / 鸿蒙这类只做客户端的平台靠它用上端上训练。
+     *
+     * 请求体：`{"model":"基座","urls":["https://..."],"files":["/abs/a.txt"],"text":"正文",
+     *           "epochs":1,"ctx":512,"lr":"1e-4","optimizer":"sgd","seed":42,
+     *           "threads":0,"chunk_chars":600,"chunks_per_page":20}`
+     *
+     * 进度用 GET /v1/train 轮询，停止用 POST /v1/train/stop。
+     */
+    private fun trainStart(body: ByteArray, out: OutputStream): Int {
+        val obj = try {
+            JSONObject(String(body, Charsets.UTF_8))
+        } catch (_: Exception) {
+            writeJson(out, 400, err("invalid JSON body", "invalid_request_error"))
+            return 400
+        }
+        val wanted = obj.optString("model", "")
+        val models = Engine.models()
+        val base = if (wanted.isBlank() || wanted in setOf("local", "auto", "default")) {
+            models.firstOrNull()
+        } else {
+            models.firstOrNull {
+                it.name == wanted || it.nameWithoutExtension == wanted
+            }
+        }
+        if (base == null) {
+            writeJson(out, 404, err("model not found", "invalid_request_error", code = "model_not_found"))
+            return 404
+        }
+        val urlsArr = obj.optJSONArray("urls")
+        val urls = (0 until (urlsArr?.length() ?: 0))
+            .mapNotNull { urlsArr?.optString(it)?.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+        val filesArr = obj.optJSONArray("files")
+        val files = (0 until (filesArr?.length() ?: 0))
+            .mapNotNull { i -> filesArr?.optString(i)?.trim()?.takeIf { it.isNotEmpty() } }
+            .map { File(it).let { f -> if (f.isAbsolute) f else File(Engine.root, it) } }
+            .filter { it.isFile }
+        val text = obj.optString("text", "")
+        if (urls.isEmpty() && files.isEmpty() && text.length < 40) {
+            writeJson(
+                out, 400,
+                err("需要 urls / files / text 中至少一种语料来源", "invalid_request_error", code = "no_corpus"),
+            )
+            return 400
+        }
+        if (Trainer.trainer() == null) {
+            writeJson(
+                out, 503,
+                err("训练器未安装：${Trainer.trainerHint}", "service_unavailable", code = "trainer_unavailable"),
+            )
+            return 503
+        }
+        if (!TrainJob.start(base, files, urls, text, TrainOptions.fromJson(obj))) {
+            writeJson(out, 409, err("已有训练在跑，先 POST /v1/train/stop", "invalid_request_error"))
+            return 409
+        }
+        writeJson(out, 202, TrainJob.statusJson())
+        return 202
     }
 
     /** 链路日志查询：`?limit=50` 只取最近若干条；需要鉴权，避免局域网里被随便看 */
@@ -882,7 +954,7 @@ object DesktopGateway {
         .put("name", "LocalLM gateway")
         .put("version", Engine.VERSION)
         .put("models", MultiServer.running().size)
-        .put("endpoints", JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/audio/transcriptions", "/v1/logs")))
+        .put("endpoints", JSONArray(listOf("/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/audio/transcriptions", "/v1/logs", "/v1/train")))
 
     private fun isPublic(method: String, path: String): Boolean {
         if (method != "GET" && method != "HEAD") return false

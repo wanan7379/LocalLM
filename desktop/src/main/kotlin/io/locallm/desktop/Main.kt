@@ -175,16 +175,18 @@ fun main() = application {
 
     var dlText by remember { mutableStateOf<String?>(null) }
     var urls by remember { mutableStateOf("") }
-    var trainLog by remember { mutableStateOf("") }
-    var training by remember { mutableStateOf(false) }
     var trainBase by remember { mutableStateOf<File?>(null) }
     var trainFiles by remember { mutableStateOf(listOf<File>()) }
-    var trainProgress by remember { mutableStateOf(TrainProgress()) }
 
     fun refreshModels() {
         models = Engine.models()
         whisps = Engine.whisperModels()
         if (active == null || !active!!.exists()) active = models.firstOrNull()
+    }
+
+    // 训练结束（本页发起或 /v1/train 远程发起）后把产物并进模型列表
+    LaunchedEffect(TrainJob.stage) {
+        if (TrainJob.stage == TrainJob.DONE) refreshModels()
     }
 
     fun addMsg(m: Msg) {
@@ -391,9 +393,9 @@ fun main() = application {
                                 onUrls = { urls = it },
                                 files = trainFiles,
                                 onFiles = { trainFiles = it },
-                                log = trainLog,
-                                busy = training,
-                                progress = trainProgress,
+                                log = TrainJob.log,
+                                busy = TrainJob.running,
+                                progress = TrainJob.progress,
                                 baseName = (trainBase ?: active)?.name ?: "未选择基座",
                                 bases = models,
                                 onPickBase = { trainBase = it },
@@ -402,97 +404,16 @@ fun main() = application {
                                     val files = trainFiles
                                     val links = Corpus.parseUrls(urls)
                                     when {
-                                        base == null -> trainLog = "请先在「模型」页下载，并选中一个基座模型"
+                                        base == null -> TrainJob.note("请先在「模型」页下载，并选中一个基座模型")
                                         files.isEmpty() && links.isEmpty() ->
-                                            trainLog = "请添加本地语料文件，或填入至少一个链接"
+                                            TrainJob.note("请添加本地语料文件，或填入至少一个链接")
                                         Trainer.trainer() == null ->
-                                            trainLog = "找不到训练器 llama-finetune · ${Trainer.trainerHint}"
-                                        else -> {
-                                            training = true
-                                            trainProgress = TrainProgress()
-                                            trainLog = "准备中…"
-                                            scope.launch(Dispatchers.IO) {
-                                                val started = System.currentTimeMillis()
-                                                fun say(line: String) =
-                                                    ui { trainLog = (trainLog + "\n" + line).takeLast(8000) }
-                                                runCatching {
-                                                    say("基座：${base.name}（${Engine.sizeLabel(base.length())}）")
-                                                    // 1. 训练必须是 F32 权重，不是就先转
-                                                    val trainable = if (Trainer.isF32(base)) {
-                                                        say("基座已是 F32，直接训练")
-                                                        base
-                                                    } else {
-                                                        val f32 = File(
-                                                            Engine.root,
-                                                            "cache/${base.nameWithoutExtension}-f32.gguf",
-                                                        )
-                                                        if (f32.exists() && f32.length() > base.length() / 2) {
-                                                            say("复用已转换的 F32 权重：${f32.name}")
-                                                            f32
-                                                        } else {
-                                                            f32.delete()
-                                                            say("基座不是 F32，先转成可训练权重…")
-                                                            if (!Trainer.toF32(base, f32) { say(it) }) {
-                                                                error("F32 转换失败：指定 llama-quantize，或换一个 F32 基座")
-                                                            }
-                                                            f32
-                                                        }
-                                                    }
-                                                    // 2. 收集语料
-                                                    val sources = ArrayList<Corpus.Source>()
-                                                    sources.addAll(Corpus.readFiles(files) { say(it) })
-                                                    if (links.isNotEmpty()) sources.addAll(Corpus.crawl(links) { say(it) })
-                                                    if (sources.isEmpty()) error("没有可用的语料来源")
-                                                    val corpus = Corpus.build(
-                                                        sources,
-                                                        TrainParams.chunkChars,
-                                                        TrainParams.chunksPerPage,
-                                                    )
-                                                    say("语料 ${corpus.chars} 字符 / ${corpus.chunks} 段 → ${corpus.file.name}")
-                                                    say("参数：${TrainParams.summary()}")
-                                                    // 3. 训练
-                                                    val out = File(
-                                                        Engine.modelsDir,
-                                                        "trained-${System.currentTimeMillis()}.gguf",
-                                                    )
-                                                    val code = Trainer.run(
-                                                        trainable,
-                                                        corpus.file,
-                                                        out,
-                                                        onLog = { say(it) },
-                                                        onProgress = { pr -> ui { trainProgress = pr } },
-                                                    )
-                                                    if (Trainer.cancelled) {
-                                                        ui { trainLog += "\n已停止（原基座未改动）" }
-                                                    } else {
-                                                        if (code != 0) {
-                                                            error("训练进程退出码 $code（日志：${Trainer.lastLog}）")
-                                                        }
-                                                        if (!out.exists() || out.length() == 0L) {
-                                                            error("没有生成模型文件")
-                                                        }
-                                                        val secs = (System.currentTimeMillis() - started) / 1000
-                                                        ui {
-                                                            trainProgress = trainProgress.copy(
-                                                                epoch = TrainParams.epochs,
-                                                                frac = 1f,
-                                                                percent = 100f,
-                                                            )
-                                                            trainLog += "\n训练完成：${out.name}" +
-                                                                "（${Engine.sizeLabel(out.length())}，用时 ${secs}s）\n" +
-                                                                "已加入模型列表，到「服务」页添加并启动即可"
-                                                        }
-                                                    }
-                                                }.onFailure { e -> ui { trainLog += "\n失败：${e.message}" } }
-                                                ui {
-                                                    training = false
-                                                    refreshModels()
-                                                }
-                                            }
-                                        }
+                                            TrainJob.note("找不到训练器 llama-finetune · ${Trainer.trainerHint}")
+                                        // 界面与 /v1/train 走同一条流水线，训练在 TrainJob 自己的线程里跑
+                                        else -> TrainJob.start(base, files, links, "")
                                     }
                                 },
-                                onCancel = { Trainer.stop() },
+                                onCancel = { TrainJob.stop() },
                             )
 
                             2 -> ServePane(

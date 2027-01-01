@@ -16,6 +16,8 @@ struct ContentView: View {
     @State private var models: [String] = []
     @State private var status = "未连接"
     @State private var showSettings = false
+    /// 端上训练：iOS 不本地训练，直接驱动被连机器的 /v1/train
+    @State private var showTrain = false
     /// 待发送的图片（相册选图）与录音转写状态
     @State private var pendingImage: Data?
     @State private var pickerItem: PhotosPickerItem?
@@ -104,8 +106,14 @@ struct ContentView: View {
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showTrain = true } label: { Image(systemName: "brain") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 }
+            }
+            .sheet(isPresented: $showTrain) {
+                TrainView(baseUrl: baseUrl, apiKey: apiKey, models: models)
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView(baseUrl: $baseUrl, apiKey: $apiKey, model: $model,
@@ -386,6 +394,171 @@ private struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { onSave(); dismiss() }
                 }
+            }
+        }
+    }
+}
+
+/// 端上训练页：所有活都在被连的那台机器上做（`POST /v1/train`），
+/// iOS 这边只负责下参数、看进度、停止，与桌面 / Android 训练页能力一致。
+private struct TrainView: View {
+    let baseUrl: String
+    let apiKey: String
+    let models: [String]
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var status = TrainStatus()
+    @State private var base = ""
+    @State private var links = ""
+    @State private var paste = ""
+    @State private var options = TrainOptions()
+    @State private var notice = ""
+    @State private var working = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("训练状态") {
+                    HStack {
+                        Text(status.stageLabel)
+                        Spacer()
+                        Text("\(status.progress)%").foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: Double(status.progress) / 100.0)
+                    if !status.message.isEmpty {
+                        Text(status.message).font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("\(status.pages) 个来源 · \(status.chars) 字符").font(.caption)
+                        Spacer()
+                        if let loss = status.loss {
+                            Text(String(format: "loss %.3f", loss)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let output = status.output {
+                        Text(output).font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    if !notice.isEmpty {
+                        Text(notice).font(.caption).foregroundStyle(.red)
+                    }
+                }
+
+                Section("基座模型") {
+                    Picker("基座", selection: $base) {
+                        Text("服务端最近一个模型").tag("")
+                        ForEach(models.filter { $0 != "local" }, id: \.self) { Text($0).tag($0) }
+                    }
+                    Text("训练会在服务端进行，训练期间对话实例会被停掉腾内存；原基座文件不会被改动。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section("语料") {
+                    TextField("链接（每行一个，可空）", text: $links, axis: .vertical)
+                        .lineLimit(2...4)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("也可以直接粘贴一段正文（40 字符以上）", text: $paste, axis: .vertical)
+                        .lineLimit(3...8)
+                    Text("服务端还会读它自己 `datasets/upload` 里导入的语料文件；iOS 这边只传链接与正文。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section("训练参数") {
+                    Stepper("轮数 · \(options.epochs)", value: $options.epochs, in: 1...10)
+                    Stepper("上下文 ctx · \(options.ctx)", value: $options.ctx, in: 128...2048, step: 128)
+                    Stepper("分块字符 · \(options.chunkChars)", value: $options.chunkChars, in: 200...2000, step: 100)
+                    Stepper("每源段数 · \(options.chunksPerPage)", value: $options.chunksPerPage, in: 1...100, step: 5)
+                    Stepper("线程 · \(options.threads == 0 ? "自动" : "\(options.threads)")",
+                            value: $options.threads, in: 0...32, step: 2)
+                    HStack {
+                        Text("学习率").font(.caption)
+                        TextField("1e-4", text: $options.lr)
+                            .keyboardType(.numbersAndPunctuation)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    Picker("优化器", selection: $options.optimizer) {
+                        Text("sgd").tag("sgd")
+                        Text("adamw").tag("adamw")
+                    }
+                    .pickerStyle(.segmented)
+                    Stepper("seed · \(options.seed < 0 ? "随机" : "\(options.seed)")",
+                            value: $options.seed, in: -1...999999, step: 1)
+                    Text(options.summary).font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section("训练日志") {
+                    ScrollView {
+                        Text(status.log.isEmpty ? "还没有日志。开始训练后这里会滚动显示 llama-finetune 输出。" : status.log)
+                            .font(.system(size: 10, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: 180)
+                }
+
+                Section {
+                    Button(working || status.busy ? "训练中…" : "开始训练") { start() }
+                        .disabled(working || status.busy)
+                    Button("停止训练", role: .destructive) { stop() }
+                        .disabled(!status.busy)
+                } footer: {
+                    Text("进度每 2 秒从服务端拉一次；停止只杀掉训练进程，已产出的 trained-*.gguf 会留在服务端模型目录。")
+                }
+            }
+            .navigationTitle("端上训练")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task {
+                while !Task.isCancelled {
+                    await refresh()
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+        }
+    }
+
+    private func refresh() async {
+        do {
+            status = try await ChatApi.trainStatus(baseUrl: baseUrl, key: apiKey)
+            notice = ""
+        } catch {
+            notice = "训练接口不可用：\(error.localizedDescription)"
+        }
+    }
+
+    private func start() {
+        working = true
+        notice = ""
+        Task {
+            defer { working = false }
+            let urls = links.split(whereSeparator: { $0 == "\n" || $0 == "," || $0 == " " })
+                .map { String($0).trimmingCharacters(in: .whitespaces) }
+                .filter { $0.hasPrefix("http") }
+            let text = paste.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !urls.isEmpty || text.count >= 40 else {
+                notice = "给至少一个链接，或粘贴 40 字符以上的正文"
+                return
+            }
+            do {
+                status = try await ChatApi.trainStart(
+                    baseUrl: baseUrl, key: apiKey, model: base, urls: urls, text: text, options: options)
+            } catch {
+                notice = "启动失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func stop() {
+        Task {
+            do {
+                status = try await ChatApi.trainStop(baseUrl: baseUrl, key: apiKey)
+            } catch {
+                notice = "停止失败：\(error.localizedDescription)"
             }
         }
     }

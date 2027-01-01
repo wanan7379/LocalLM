@@ -297,3 +297,116 @@ struct ChatApi {
         return ["role": m.role.rawValue, "content": parts]
     }
 }
+
+/// 训练参数：与桌面 TrainOptions / Android TrainOptions 同义，越界值由服务端再收一次
+struct TrainOptions {
+    var epochs: Int = 1
+    var ctx: Int = 512
+    var lr: String = "1e-4"
+    var optimizer: String = "sgd"
+    var seed: Int = 42
+    /// 0 = 服务端按 CPU 核数
+    var threads: Int = 0
+    var chunkChars: Int = 600
+    var chunksPerPage: Int = 20
+
+    var summary: String {
+        "\(epochs) 轮 · ctx \(ctx) · \(optimizer) · lr \(lr) · seed \(seed)"
+    }
+
+    var json: [String: Any] {
+        [
+            "epochs": epochs, "ctx": ctx, "lr": lr, "optimizer": optimizer, "seed": seed,
+            "threads": threads, "chunk_chars": chunkChars, "chunks_per_page": chunksPerPage,
+        ]
+    }
+}
+
+/// `/v1/train` 的训练状态：字段与 Android / 桌面网关一致
+struct TrainStatus: Decodable {
+    var stage: String = "idle"
+    var busy: Bool = false
+    var progress: Int = 0
+    var message: String = ""
+    var pages: Int = 0
+    var chars: Int = 0
+    var loss: Double? = nil
+    var output: String? = nil
+    var error: String? = nil
+    var log: String = ""
+
+    /// 界面上的一句话状态
+    var stageLabel: String {
+        switch stage {
+        case "prepare": return "准备中"
+        case "dataset": return "整理语料"
+        case "training": return "训练中"
+        case "done": return "已完成"
+        case "error": return "失败"
+        case "cancelled": return "已停止"
+        default: return "空闲"
+        }
+    }
+}
+
+/// 端上训练的控制面：iOS 不本地训练，直接驱动被连机器的 `/v1/train`
+extension ChatApi {
+
+    /// GET /v1/train：查训练状态（进度、loss、日志尾巴）
+    static func trainStatus(baseUrl: String, key: String) async throws -> TrainStatus {
+        try await train(baseUrl: baseUrl, key: key, path: "/train", method: "GET", body: nil)
+    }
+
+    /// POST /v1/train：在服务端启动一次训练；urls / files / text 至少一种语料
+    static func trainStart(baseUrl: String, key: String, model: String, urls: [String],
+                           files: [String] = [], text: String = "",
+                           options: TrainOptions = TrainOptions()) async throws -> TrainStatus {
+        var payload: [String: Any] = options.json
+        payload["model"] = model
+        payload["urls"] = urls
+        if !files.isEmpty { payload["files"] = files }
+        if !text.isEmpty { payload["text"] = text }
+        return try await train(baseUrl: baseUrl, key: key, path: "/train", method: "POST", body: payload)
+    }
+
+    /// POST /v1/train/stop：中止训练，基座文件不受影响
+    static func trainStop(baseUrl: String, key: String) async throws -> TrainStatus {
+        try await train(baseUrl: baseUrl, key: key, path: "/train/stop", method: "POST", body: [:])
+    }
+
+    private static func train(baseUrl: String, key: String, path: String, method: String,
+                              body: [String: Any]?) async throws -> TrainStatus {
+        guard let url = URL(string: baseUrl + path) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 30
+        if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let http = resp as? HTTPURLResponse
+        // 400 / 409 / 503 也带状态体，把里面的说明直接给界面
+        if let decoded = try? JSONDecoder().decode(TrainStatus.self, from: data) {
+            if let code = http?.statusCode, code >= 400 {
+                let reason: String
+                if let detail = decoded.error, !detail.isEmpty {
+                    reason = detail
+                } else if !decoded.message.isEmpty {
+                    reason = decoded.message
+                } else {
+                    reason = "训练接口返回 \(code)"
+                }
+                throw NSError(domain: "LocalLM", code: code, userInfo: [
+                    NSLocalizedDescriptionKey: reason,
+                ])
+            }
+            return decoded
+        }
+        throw NSError(domain: "LocalLM", code: http?.statusCode ?? -1, userInfo: [
+            NSLocalizedDescriptionKey: String(data: data, encoding: .utf8) ?? "训练接口不可用",
+        ])
+    }
+}
+

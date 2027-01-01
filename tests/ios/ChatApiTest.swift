@@ -169,6 +169,28 @@ do {
     check("转写返回文本", false, "\(error)")
 }
 
+print("== 端上训练（远程 /v1/train）")
+do {
+    let st = try await ChatApi.trainStatus(baseUrl: base, key: key)
+    check("解析训练状态", st.stage == "training" && st.busy && st.progress == 42,
+          "\(st.stage)/\(st.busy)/\(st.progress)")
+    check("状态带语料规模与 loss", st.chars == 1234 && st.pages == 2 && st.loss != nil, "\(st.chars)")
+    check("日志尾巴可展示", st.log.contains("loss="), st.log)
+    check("阶段中文标签", st.stageLabel == "训练中", st.stageLabel)
+    var opts = TrainOptions()
+    opts.epochs = 2
+    opts.optimizer = "adamw"
+    opts.lr = "2e-4"
+    let started = try await ChatApi.trainStart(
+        baseUrl: base, key: key, model: "alpha", urls: ["https://example.com/doc"],
+        text: String(repeating: "本地语料", count: 20), options: opts)
+    check("启动训练返回运行中状态", started.busy, "\(started.stage)")
+    let stopped = try await ChatApi.trainStop(baseUrl: base, key: key)
+    check("停止训练回到空闲", !stopped.busy && stopped.stage == "cancelled", "\(stopped.stage)")
+} catch {
+    check("端上训练", false, "\(error)")
+}
+
 print("== 异常路径")
 do {
     _ = try await ChatApi.chat(baseUrl: "http://127.0.0.1:1/v1", key: key, model: "a", messages: [])

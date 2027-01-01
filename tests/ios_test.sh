@@ -83,7 +83,37 @@ sys.exit(1 if bad else 0)
 PY
 LOG_RC=$?
 
-if [ "$RC" -ne 0 ] || [ "$LOG_RC" -ne 0 ]; then
+echo "== 端上训练请求检查"
+python3 - "$REQUEST_LOG" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+starts = [r for r in rows if r["method"] == "POST" and r["path"].rstrip("/").endswith("/train")]
+stops = [r for r in rows if r["method"] == "POST" and r["path"].endswith("/train/stop")]
+gets = [r for r in rows if r["method"] == "GET" and r["path"].rstrip("/").endswith("/train")]
+ok = []
+ok.append(("拉训练状态走 GET /v1/train", len(gets) >= 1, str(len(gets))))
+ok.append(("启动训练走 POST /v1/train", len(starts) == 1, str(len(starts))))
+ok.append(("停止训练走 POST /v1/train/stop", len(stops) == 1, str(len(stops))))
+body = starts[-1].get("body", {}) if starts else {}
+ok.append(("训练请求带基座与链接",
+           body.get("model") == "alpha" and body.get("urls") == ["https://example.com/doc"],
+           json.dumps(body, ensure_ascii=False)[:120]))
+ok.append(("训练请求带覆盖参数",
+           body.get("epochs") == 2 and body.get("optimizer") == "adamw" and body.get("lr") == "2e-4",
+           json.dumps({k: body.get(k) for k in ("epochs", "optimizer", "lr")}, ensure_ascii=False)))
+ok.append(("训练请求带粘贴正文", len(body.get("text", "")) >= 40, str(len(body.get("text", "")))))
+ok.append(("训练请求全部带鉴权",
+           all(r["auth"] == "Bearer test-key" for r in starts + stops + gets),
+           str([r["auth"] for r in starts + stops + gets])))
+bad = [c for c in ok if not c[1]]
+for name, passed, detail in ok:
+    print(("  \033[1;32m✔\033[0m " if passed else "  \033[1;31m✘\033[0m ") + name + ("" if passed else f"\n      {detail}"))
+print(f"\n训练请求：启动 {len(starts)} · 停止 {len(stops)} · 查询 {len(gets)}，失败 {len(bad)} 项")
+sys.exit(1 if bad else 0)
+PY
+TRAIN_RC=$?
+
+if [ "$RC" -ne 0 ] || [ "$LOG_RC" -ne 0 ] || [ "$TRAIN_RC" -ne 0 ]; then
   exit 1
 fi
 exit 0

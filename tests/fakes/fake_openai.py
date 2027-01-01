@@ -14,6 +14,23 @@ ARGS = sys.argv[1:]
 PORT = int(ARGS[ARGS.index("--port") + 1]) if "--port" in ARGS else 18099
 LOG = os.environ.get("REQUEST_LOG", "")
 
+# 训练状态：字段与 Android / 桌面网关的 /v1/train 一致
+TRAIN_STATUS = {
+    "object": "train.status",
+    "stage": "training",
+    "busy": True,
+    "progress": 42,
+    "message": "训练中：epoch 1/1",
+    "pages": 2,
+    "chars": 1234,
+    "loss": 1.25,
+    "output": None,
+    "error": None,
+    "log": "data=12/100 loss=1.25\n",
+    "options": {"epochs": 1, "ctx": 512, "lr": "1e-4", "optimizer": "sgd", "seed": 42,
+                "threads": 0, "chunk_chars": 600, "chunks_per_page": 20, "thread_count": 8},
+}
+
 
 def record(entry):
     if not LOG:
@@ -42,6 +59,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         record({"method": "GET", "path": self.path, "auth": self.headers.get("Authorization")})
+        if self.path.rstrip("/").endswith("/train"):
+            self._json(200, TRAIN_STATUS)
+            return
         if "/logs" in self.path:
             self._json(200, {"object": "list", "data": [
                 {"time": 1735689600000, "source": "127.0.0.1", "method": "POST",
@@ -79,6 +99,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if "audio/transcriptions" in self.path:
             self._json(200, {"text": "这是转写文本"})
+            return
+        if "train/stop" in self.path:
+            self._json(200, dict(TRAIN_STATUS, stage="cancelled", busy=False, progress=0))
+            return
+        if self.path.rstrip("/").endswith("/train"):
+            self._json(202, TRAIN_STATUS)
             return
         if "chat/completions" in self.path:
             echo = {

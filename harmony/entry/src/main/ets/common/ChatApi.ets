@@ -88,6 +88,52 @@ class ThinkingArgs {
   }
 }
 
+/** 训练参数：与桌面 / Android 的 TrainOptions 同义，越界值由服务端再收一次 */
+export class TrainOptions {
+  epochs: number = 1;
+  ctx: number = 512;
+  lr: string = '1e-4';
+  optimizer: string = 'sgd';
+  seed: number = 42;
+  /** 0 = 服务端按 CPU 核数 */
+  threads: number = 0;
+  chunkChars: number = 600;
+  chunksPerPage: number = 20;
+
+  summary(): string {
+    return `${this.epochs} 轮 · ctx ${this.ctx} · ${this.optimizer} · lr ${this.lr} · seed ${this.seed}`;
+  }
+}
+
+/** `/v1/train` 的训练状态：字段与 Android / 桌面网关一致 */
+export interface TrainStatus {
+  stage: string;
+  busy: boolean;
+  progress: number;
+  message: string;
+  pages: number;
+  chars: number;
+  loss?: number;
+  output?: string;
+  error?: string;
+  log: string;
+}
+
+/** POST /v1/train 的请求体（键名跟服务端一致，不能驼峰） */
+class TrainBody {
+  model: string = 'local';
+  urls: string[] = [];
+  text: string = '';
+  epochs: number = 1;
+  ctx: number = 512;
+  lr: string = '1e-4';
+  optimizer: string = 'sgd';
+  seed: number = 42;
+  threads: number = 0;
+  chunk_chars: number = 600;
+  chunks_per_page: number = 20;
+}
+
 class ChatBody {
   model: string = 'local';
   messages: object[] = [];
@@ -168,6 +214,124 @@ export class ChatApi {
     const ok: boolean = r.status >= 200 && r.status < 300;
     const m: string = r.model.length > 0 ? ` · ${r.model}` : '';
     return `${ok ? '✓' : '✗'} ${r.method} ${r.path}${m} · ${r.status} · ${r.ms}ms · ${r.source}`;
+  }
+
+  // ---------------- 端上训练（远程 /v1/train） ----------------
+
+  /** 阶段的中文标签，界面直接显示 */
+  static trainStageLabel(stage: string): string {
+    if (stage === 'prepare') {
+      return '准备中';
+    } else if (stage === 'dataset') {
+      return '整理语料';
+    } else if (stage === 'training') {
+      return '训练中';
+    } else if (stage === 'done') {
+      return '已完成';
+    } else if (stage === 'error') {
+      return '失败';
+    } else if (stage === 'cancelled') {
+      return '已停止';
+    }
+    return '空闲';
+  }
+
+  /** 从错误体里取一句能看懂的话 */
+  private static errorText(raw: string, code: number): string {
+    try {
+      const obj = JSON.parse(raw) as ESObject;
+      const err = obj['error'] as ESObject;
+      if (err !== undefined && err['message'] !== undefined) {
+        return `${err['message']}`;
+      }
+      if (obj['message'] !== undefined) {
+        return `${obj['message']}`;
+      }
+    } catch (e) {
+      // 不是 JSON 就退回状态码
+    }
+    return `HTTP ${code}`;
+  }
+
+  /** GET /v1/train：查服务端训练状态（进度、loss、日志尾巴） */
+  static async trainStatus(baseUrl: string, key: string): Promise<TrainStatus> {
+    const req = http.createHttp();
+    try {
+      const res = await req.request(`${baseUrl}/train`, {
+        method: http.RequestMethod.GET,
+        header: ChatApi.headers(key),
+        connectTimeout: 8000,
+        readTimeout: 15000,
+      });
+      const raw = res.result as string;
+      if (res.responseCode >= 400) {
+        throw new Error(ChatApi.errorText(raw, res.responseCode));
+      }
+      return JSON.parse(raw) as TrainStatus;
+    } finally {
+      req.destroy();
+    }
+  }
+
+  /** POST /v1/train：在服务端启动一次训练；urls / text 至少一种语料 */
+  static async trainStart(
+    baseUrl: string,
+    key: string,
+    model: string,
+    urls: string[],
+    text: string,
+    options: TrainOptions,
+  ): Promise<TrainStatus> {
+    const req = http.createHttp();
+    try {
+      const payload = new TrainBody();
+      payload.model = model;
+      payload.urls = urls;
+      payload.text = text;
+      payload.epochs = options.epochs;
+      payload.ctx = options.ctx;
+      payload.lr = options.lr;
+      payload.optimizer = options.optimizer;
+      payload.seed = options.seed;
+      payload.threads = options.threads;
+      payload.chunk_chars = options.chunkChars;
+      payload.chunks_per_page = options.chunksPerPage;
+      const res = await req.request(`${baseUrl}/train`, {
+        method: http.RequestMethod.POST,
+        header: ChatApi.headers(key),
+        extraData: JSON.stringify(payload),
+        connectTimeout: 10000,
+        readTimeout: 30000,
+      });
+      const raw = res.result as string;
+      if (res.responseCode >= 400) {
+        throw new Error(ChatApi.errorText(raw, res.responseCode));
+      }
+      return JSON.parse(raw) as TrainStatus;
+    } finally {
+      req.destroy();
+    }
+  }
+
+  /** POST /v1/train/stop：中止训练，基座文件不受影响 */
+  static async trainStop(baseUrl: string, key: string): Promise<TrainStatus> {
+    const req = http.createHttp();
+    try {
+      const res = await req.request(`${baseUrl}/train/stop`, {
+        method: http.RequestMethod.POST,
+        header: ChatApi.headers(key),
+        extraData: '{}',
+        connectTimeout: 8000,
+        readTimeout: 15000,
+      });
+      const raw = res.result as string;
+      if (res.responseCode >= 400) {
+        throw new Error(ChatApi.errorText(raw, res.responseCode));
+      }
+      return JSON.parse(raw) as TrainStatus;
+    } finally {
+      req.destroy();
+    }
   }
 
   /** 气泡展示文本：只有图片没有文字时给个占位 */

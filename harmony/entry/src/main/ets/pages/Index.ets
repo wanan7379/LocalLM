@@ -1,4 +1,4 @@
-import { ChatApi, ChatMessage, ChatOptions, LogRow } from '../common/ChatApi';
+import { ChatApi, ChatMessage, ChatOptions, LogRow, TrainOptions, TrainStatus } from '../common/ChatApi';
 import { Config } from '../common/Config';
 import photoAccessHelper from '@ohos.file.photoAccessHelper';
 import fs from '@ohos.file.fs';
@@ -40,7 +40,30 @@ struct Index {
   @State repeatPenalty: string = `${Config.repeatPenalty}`;
   @State seed: string = `${Config.seed}`;
 
+  // 端上训练：鸿蒙只做客户端，训练由被连机器的 /v1/train 执行
+  @State showTrain: boolean = false;
+  @State trainStatus: TrainStatus = {
+    stage: 'idle', busy: false, progress: 0, message: '', pages: 0, chars: 0, log: '',
+  };
+  @State trainModel: string = '';
+  @State trainUrls: string = '';
+  @State trainText: string = '';
+  @State trainEpochs: string = '1';
+  @State trainCtx: string = '512';
+  @State trainLr: string = '1e-4';
+  @State trainOptimizer: string = 'sgd';
+  @State trainSeed: string = '42';
+  @State trainThreads: string = '0';
+  @State trainChunk: string = '600';
+  @State trainPerPage: string = '20';
+  @State trainNotice: string = '';
+  private trainTimer: number = -1;
+
   private scroller: Scroller = new Scroller();
+
+  aboutToDisappear(): void {
+    this.stopTrainPolling();
+  }
 
   /** 字符串 → 数字，非法时用默认值，避免输入过程中的空串把参数写成 NaN */
   private num(v: string, def: number): number {
@@ -101,6 +124,103 @@ struct Index {
 
   async refreshLogs(): Promise<void> {
     this.logs = await ChatApi.logs(this.baseUrl, this.apiKey, 20);
+  }
+
+  // ---------------- 端上训练 ----------------
+
+  private trainOptions(): TrainOptions {
+    const o = new TrainOptions();
+    o.epochs = Math.round(this.num(this.trainEpochs, 1));
+    o.ctx = Math.round(this.num(this.trainCtx, 512));
+    o.lr = this.trainLr.trim().length > 0 ? this.trainLr.trim() : '1e-4';
+    o.optimizer = this.trainOptimizer;
+    o.seed = Math.round(this.num(this.trainSeed, 42));
+    o.threads = Math.round(this.num(this.trainThreads, 0));
+    o.chunkChars = Math.round(this.num(this.trainChunk, 600));
+    o.chunksPerPage = Math.round(this.num(this.trainPerPage, 20));
+    return o;
+  }
+
+  /** 拉一次服务端训练状态；面板打开时每 2 秒一次 */
+  async refreshTrain(): Promise<void> {
+    try {
+      this.trainStatus = await ChatApi.trainStatus(this.baseUrl, this.apiKey);
+      this.trainNotice = '';
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : `${e}`;
+      this.trainNotice = `训练接口不可用：${msg}`;
+    }
+  }
+
+  async startTrain(): Promise<void> {
+    const links: string[] = this.trainUrls.split('\n')
+      .map((s: string) => s.trim())
+      .filter((s: string) => s.startsWith('http'));
+    const text: string = this.trainText.trim();
+    if (links.length === 0 && text.length < 40) {
+      this.trainNotice = '给至少一个链接，或粘贴 40 字符以上的正文';
+      return;
+    }
+    try {
+      this.trainStatus = await ChatApi.trainStart(
+        this.baseUrl, this.apiKey, this.trainModel, links, text, this.trainOptions());
+      this.trainNotice = '';
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : `${e}`;
+      this.trainNotice = `启动失败：${msg}`;
+    }
+  }
+
+  async stopTrain(): Promise<void> {
+    try {
+      this.trainStatus = await ChatApi.trainStop(this.baseUrl, this.apiKey);
+      this.trainNotice = '';
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : `${e}`;
+      this.trainNotice = `停止失败：${msg}`;
+    }
+  }
+
+  private startTrainPolling(): void {
+    if (this.trainTimer !== -1) {
+      return;
+    }
+    this.trainTimer = setInterval(() => {
+      this.refreshTrain();
+    }, 2000);
+  }
+
+  private stopTrainPolling(): void {
+    if (this.trainTimer !== -1) {
+      clearInterval(this.trainTimer);
+      this.trainTimer = -1;
+    }
+  }
+
+  private openTrain(): void {
+    this.showSettings = false;
+    this.showTrain = true;
+    this.refreshTrain();
+    this.startTrainPolling();
+  }
+
+  /** 训练参数输入框：按字段名写回，避免给 @Builder 传函数 */
+  private setTrainParam(field: string, v: string): void {
+    if (field === 'epochs') {
+      this.trainEpochs = v;
+    } else if (field === 'ctx') {
+      this.trainCtx = v;
+    } else if (field === 'lr') {
+      this.trainLr = v;
+    } else if (field === 'seed') {
+      this.trainSeed = v;
+    } else if (field === 'threads') {
+      this.trainThreads = v;
+    } else if (field === 'chunk_chars') {
+      this.trainChunk = v;
+    } else if (field === 'chunks_per_page') {
+      this.trainPerPage = v;
+    }
   }
 
   /** 相册选图，读成 base64 data URL 随消息发出（走服务端多模态） */
@@ -258,6 +378,197 @@ struct Index {
         Config.mode = value;
         this.baseUrl = Config.preset(value);
       })
+  }
+
+  @Builder
+  trainParamRow(label: string, value: string, field: string) {
+    Row({ space: 8 }) {
+      Text(label)
+        .fontSize(12)
+        .fontColor('#9AA4B2')
+        .width(104)
+      TextInput({ text: value })
+        .layoutWeight(1)
+        .height(34)
+        .fontSize(12)
+        .backgroundColor('#1B2027')
+        .fontColor('#E6EAF0')
+        .onChange((v: string) => { this.setTrainParam(field, v); })
+    }
+    .width('100%')
+    .padding({ top: 3, bottom: 3 })
+  }
+
+  @Builder
+  trainBaseButton(label: string, value: string) {
+    Button(label)
+      .height(30)
+      .fontSize(11)
+      .backgroundColor(this.trainModel === value ? '#8AB4F8' : '#1B2027')
+      .fontColor(this.trainModel === value ? '#0F1318' : '#9AA4B2')
+      .onClick(() => { this.trainModel = value; })
+  }
+
+  @Builder
+  optimizerButton(label: string) {
+    Button(label)
+      .height(30)
+      .fontSize(11)
+      .backgroundColor(this.trainOptimizer === label ? '#8AB4F8' : '#1B2027')
+      .fontColor(this.trainOptimizer === label ? '#0F1318' : '#9AA4B2')
+      .onClick(() => { this.trainOptimizer = label; })
+  }
+
+  @Builder
+  trainPanel() {
+    Column({ space: 8 }) {
+      Row() {
+        Button('返回')
+          .height(32)
+          .fontSize(12)
+          .backgroundColor('#1B2027')
+          .fontColor('#9AA4B2')
+          .onClick(() => {
+            this.stopTrainPolling();
+            this.showTrain = false;
+          })
+        Text('端上训练')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#F2F4F8')
+          .margin({ left: 12 })
+        Blank()
+        Button('刷新')
+          .height(32)
+          .fontSize(12)
+          .onClick(() => { this.refreshTrain(); })
+      }
+      .width('100%')
+
+      Row({ space: 8 }) {
+        Text(ChatApi.trainStageLabel(this.trainStatus.stage))
+          .fontSize(13)
+          .fontColor(this.trainStatus.stage === 'error' ? '#F58A8A' : '#8AB4F8')
+        Blank()
+        Text(`${this.trainStatus.progress}%`)
+          .fontSize(12)
+          .fontColor('#9AA4B2')
+      }
+      .width('100%')
+
+      Progress({ value: this.trainStatus.progress, total: 100, type: ProgressType.Linear })
+        .width('100%')
+        .height(6)
+
+      Text(this.trainStatus.message.length > 0 ? this.trainStatus.message : '等待开始')
+        .fontSize(11)
+        .fontColor('#9AA4B2')
+        .width('100%')
+      Text(`语料 ${this.trainStatus.chars} 字符 · ${this.trainStatus.pages} 个来源` +
+        (this.trainStatus.loss !== undefined ? ` · loss ${this.trainStatus.loss}` : ''))
+        .fontSize(11)
+        .fontColor('#8A94A6')
+        .width('100%')
+      if (this.trainNotice.length > 0) {
+        Text(this.trainNotice)
+          .fontSize(11)
+          .fontColor('#F58A8A')
+          .width('100%')
+      }
+
+      Text('基座模型（默认用服务端最近一个）')
+        .fontSize(12)
+        .fontColor('#9AA4B2')
+        .width('100%')
+      Scroll() {
+        Row({ space: 8 }) {
+          this.trainBaseButton('服务端默认', '')
+          ForEach(this.models, (id: string, i: number) => {
+            this.trainBaseButton(id, id)
+          }, (id: string, i: number) => `tb-${i}-${id}`)
+        }
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .width('100%')
+
+      Text('语料：链接（每行一个）')
+        .fontSize(12)
+        .fontColor('#9AA4B2')
+        .width('100%')
+      TextArea({ text: this.trainUrls, placeholder: 'https://example.com/doc1' })
+        .height(64)
+        .fontSize(12)
+        .backgroundColor('#1B2027')
+        .fontColor('#E6EAF0')
+        .onChange((v: string) => { this.trainUrls = v; })
+      Text('或直接粘贴正文（40 字符以上）')
+        .fontSize(12)
+        .fontColor('#9AA4B2')
+        .width('100%')
+      TextArea({ text: this.trainText, placeholder: '把要模型记住的正文粘到这里' })
+        .height(80)
+        .fontSize(12)
+        .backgroundColor('#1B2027')
+        .fontColor('#E6EAF0')
+        .onChange((v: string) => { this.trainText = v; })
+
+      this.trainParamRow('轮数 epochs', this.trainEpochs, 'epochs')
+      this.trainParamRow('上下文 ctx', this.trainCtx, 'ctx')
+      this.trainParamRow('学习率 lr', this.trainLr, 'lr')
+      this.trainParamRow('seed', this.trainSeed, 'seed')
+      this.trainParamRow('线程 threads', this.trainThreads, 'threads')
+      this.trainParamRow('分块字符', this.trainChunk, 'chunk_chars')
+      this.trainParamRow('每源段数', this.trainPerPage, 'chunks_per_page')
+      Row({ space: 8 }) {
+        Text('优化器')
+          .fontSize(12)
+          .fontColor('#9AA4B2')
+          .width(104)
+        this.optimizerButton('sgd')
+        this.optimizerButton('adamw')
+        Blank()
+      }
+      .width('100%')
+
+      Row({ space: 8 }) {
+        Button(this.trainStatus.busy ? '训练中…' : '开始训练')
+          .height(36)
+          .fontSize(13)
+          .enabled(!this.trainStatus.busy)
+          .onClick(() => { this.startTrain(); })
+        Button('停止训练')
+          .height(36)
+          .fontSize(13)
+          .backgroundColor('#1B2027')
+          .fontColor('#F58A8A')
+          .enabled(this.trainStatus.busy)
+          .onClick(() => { this.stopTrain(); })
+        Blank()
+      }
+      .width('100%')
+
+      Text('训练日志')
+        .fontSize(12)
+        .fontColor('#9AA4B2')
+        .width('100%')
+      Scroll() {
+        Text(this.trainStatus.log.length > 0 ? this.trainStatus.log : '开始训练后这里会滚动显示 llama-finetune 输出。')
+          .fontSize(10)
+          .fontColor('#8A94A6')
+          .width('100%')
+      }
+      .height(140)
+      .width('100%')
+
+      Text('训练在被连的那台机器上跑，鸿蒙只负责下参数与看进度；训练期间那台机器的对话实例会被停掉腾内存。')
+        .fontSize(11)
+        .fontColor('#8A94A6')
+        .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .padding(12)
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -440,6 +751,13 @@ struct Index {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
+        Button('训练')
+          .height(32)
+          .fontSize(12)
+          .backgroundColor('#1B2027')
+          .fontColor('#9AA4B2')
+          .margin({ right: 8 })
+          .onClick(() => { this.openTrain(); })
         Button('设置')
           .height(32)
           .fontSize(12)
@@ -569,6 +887,8 @@ struct Index {
     Column() {
       if (this.showSettings) {
         this.settingsPanel()
+      } else if (this.showTrain) {
+        this.trainPanel()
       } else {
         this.chatPanel()
       }

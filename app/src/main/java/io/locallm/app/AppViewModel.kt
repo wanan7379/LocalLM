@@ -22,6 +22,7 @@ import io.locallm.app.engine.WhisperManager
 import io.locallm.app.media.AudioDecoder
 import io.locallm.app.media.VideoFrames
 import io.locallm.app.train.TrainManager
+import io.locallm.app.train.TrainOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +100,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             ServerManager.instances.collect {
                 refreshChatModels()
+            }
+        }
+
+        // 训练结束时把产物并进模型列表：TrainManager 已经切换了当前模型，这里只补刷界面
+        viewModelScope.launch {
+            TrainManager.state.collect { s ->
+                if (s.stage == TrainManager.Stage.DONE && s.output != null && s.output != lastTrained) {
+                    lastTrained = s.output
+                    refreshModels()
+                }
             }
         }
 
@@ -698,7 +709,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 训练 ----------------
 
-    fun startTraining(rawUrls: String, epochs: Int, ctxSize: Int, baseModel: File? = null) {
+    /** 已导入的本地语料文件，训练页直接列出来 */
+    private val _corpusFiles = MutableStateFlow<List<File>>(emptyList())
+    val corpusFiles: StateFlow<List<File>> = _corpusFiles.asStateFlow()
+
+    /** 训练完成后把新产物并进模型列表，界面不用手动刷新 */
+    private var lastTrained: String? = null
+
+    /**
+     * 开始训练：本地文件、链接、粘贴文本三种语料可以混用，参数由界面（或 /v1/train 接口）给。
+     */
+    fun startTraining(
+        rawUrls: String,
+        options: TrainOptions,
+        files: List<File> = emptyList(),
+        pasteText: String = "",
+        baseModel: File? = null,
+    ) {
         val base = baseModel ?: _active.value ?: run {
             toast("请先选择一个基座模型")
             return
@@ -711,14 +738,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .map { it.trim() }
             .filter { it.startsWith("http://") || it.startsWith("https://") }
             .distinct()
-        if (urls.isEmpty()) {
-            toast("请输入至少一个 http(s) 链接")
+        if (urls.isEmpty() && files.isEmpty() && pasteText.length < 40) {
+            toast("请添加本地语料文件、http(s) 链接，或粘贴一段正文")
             return
         }
         ServerManager.stopAll()
         EngineService.stop(getApplication())
-        TrainManager.start(base, urls, epochs, ctxSize)
+        if (!TrainManager.start(base, urls, files, pasteText, options)) {
+            toast("已有训练在跑，先停止再开始")
+        }
     }
+
+    /** 导入本地语料文件（txt / md / json / csv 等文本）到 <files>/datasets/upload */
+    fun importCorpus(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    runCatching {
+                        val name = queryName(uri) ?: "corpus-${System.currentTimeMillis()}.txt"
+                        val target = File(TrainManager.corpusDir(), name)
+                        App.ctx.contentResolver.openInputStream(uri).use { input ->
+                            requireNotNull(input) { "无法读取所选文件" }
+                            target.outputStream().use { o -> input.copyTo(o) }
+                        }
+                        target
+                    }.onFailure { toast("导入失败：${it.message}") }.getOrNull()
+                }
+            }
+            _corpusFiles.value = _corpusFiles.value + out
+            toast(if (out.isEmpty()) "没有可用的文本文件" else "已添加 ${out.size} 个语料文件")
+        }
+    }
+
+    /** 清空已导入的语料文件（连副本一起删掉，避免占存储） */
+    fun clearCorpus() {
+        _corpusFiles.value.forEach { runCatching { it.delete() } }
+        _corpusFiles.value = emptyList()
+    }
+
+    private fun queryName(uri: Uri): String? =
+        App.ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            if (!c.moveToFirst()) return@use null
+            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (idx < 0) null else c.getString(idx)
+        }
 
     fun cancelTraining() = TrainManager.cancel()
 

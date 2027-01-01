@@ -17,17 +17,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * 训练流水线：
- *   URL 抓取 -> 清洗分块 -> 生成训练语料 -> (必要时转 F32) -> llama-finetune 全参微调 -> 产出新 gguf
+ *   本地文件 / 链接 / 直接粘贴的文本 -> 清洗分块 -> 生成训练语料 ->
+ *   (必要时转 F32) -> llama-finetune 全参微调 -> 产出新 gguf
  *
  * 注意：llama.cpp 的反向传播只发生在 F32 权重上，
  * 因此量化模型会先用 llama-quantize --outtype F32 还原成 F32 再训练。
+ *
+ * 参数与桌面端 `TrainParams` / `Trainer` 同义；同一份流水线同时供界面与
+ * `/v1/train` 接口使用，所以远程客户端（iOS / 鸿蒙）也能驱动端上训练。
  */
 object TrainManager {
 
@@ -42,13 +48,14 @@ object TrainManager {
         val pages: Int = 0,
         val chars: Int = 0,
         val output: String? = null,
+        val options: TrainOptions = TrainOptions(),
     ) {
         val busy: Boolean
             get() = stage == Stage.PREPARE || stage == Stage.CRAWL ||
                 stage == Stage.DATASET || stage == Stage.TRAINING
     }
 
-    private val _state = MutableStateFlow(State())
+    private val _state = MutableStateFlow(State(options = TrainParams.options()))
     val state: StateFlow<State> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -57,21 +64,30 @@ object TrainManager {
     private val trainer = ProcRunner("llama-finetune")
     private val quantizer = ProcRunner("llama-quantize")
 
+    /** 本地语料目录：导入的文本文件放这里，`/v1/train` 的 files 也可以只写文件名 */
+    fun corpusDir(): File = File(App.ctx.filesDir, "datasets/upload").apply { mkdirs() }
+
+    /**
+     * 启动一次训练。返回 false 表示已有训练在跑（接口据此回 409）。
+     * [files] 是本地文本文件，[text] 是直接粘贴的文本，二者与 [urls] 可以混用。
+     */
     fun start(
         base: File,
         urls: List<String>,
-        epochs: Int = 1,
-        ctxSize: Int = 512,
-        chunkChars: Int = 800,
-    ) {
-        if (_state.value.busy) return
+        files: List<File> = emptyList(),
+        text: String = "",
+        options: TrainOptions = TrainParams.options(),
+    ): Boolean {
+        if (_state.value.busy) return false
+        val opts = options.clamped()
         job = scope.launch {
             try {
-                runPipeline(base, urls, epochs, ctxSize, chunkChars)
+                runPipeline(base, urls, files, text, opts)
             } catch (e: Exception) {
                 push(Stage.ERROR, _state.value.progress, "训练失败：${e.message}")
             }
         }
+        return true
     }
 
     fun cancel() {
@@ -85,11 +101,11 @@ object TrainManager {
     private suspend fun runPipeline(
         base: File,
         urls: List<String>,
-        epochs: Int,
-        ctxSize: Int,
-        chunkChars: Int,
+        files: List<File>,
+        text: String,
+        options: TrainOptions,
     ) {
-        _state.value = State(Stage.PREPARE, 0f, "检查基座模型…")
+        _state.value = State(Stage.PREPARE, 0f, "检查基座模型…", options = options)
 
         // 1. 准备可训练的 F32 基座
         val meta = GgufMeta.read(base)
@@ -107,7 +123,7 @@ object TrainManager {
                     "--allow-requantize",
                     "--max-buffer-size", "256",
                     base.absolutePath, f32.absolutePath, "F32",
-                    ServerManager.defaultThreads().toString(),
+                    options.threadCount().toString(),
                 )
                 val code = runToEnd(
                     quantizer,
@@ -124,10 +140,26 @@ object TrainManager {
             push(Stage.PREPARE, 6f, "已生成 F32 训练权重")
         }
 
-        // 2. 抓取 URL
+        // 2. 收集语料来源：本地文件 → 链接 → 粘贴文本
         val pages = ArrayList<Page>()
+        files.forEach { f ->
+            runCatching {
+                val body = UrlCrawler.readLocal(f)
+                if (body.length < 40) {
+                    log("跳过（内容过少 ${body.length} 字符）：${f.name}")
+                } else {
+                    pages.add(Page(f.absolutePath, f.nameWithoutExtension, body))
+                    log("读取 ${body.length} 字符：${f.name}")
+                }
+            }.onFailure { log("读取失败 ${f.name}：${it.message}") }
+        }
+        if (text.length >= 40) {
+            pages.add(Page("", "粘贴文本", text))
+            log("粘贴文本 ${text.length} 字符")
+        }
+
         urls.forEachIndexed { i, url ->
-            push(Stage.CRAWL, 6f + 38f * i / urls.size, "抓取 ${i + 1}/${urls.size}：$url")
+            push(Stage.CRAWL, 6f + 38f * i / urls.size.coerceAtLeast(1), "抓取 ${i + 1}/${urls.size}：$url")
             try {
                 val p = UrlCrawler.fetch(url)
                 if (p.text.length < 40) {
@@ -140,12 +172,12 @@ object TrainManager {
                 log("抓取失败 $url -> ${e.message}")
             }
         }
-        if (pages.isEmpty()) error("没有抓取到有效内容，请检查链接")
-        push(Stage.CRAWL, 44f, "抓取完成，共 ${pages.size} 个页面")
+        if (pages.isEmpty()) error("没有可用的语料来源，请检查链接或文件")
+        push(Stage.CRAWL, 44f, "语料来源就绪，共 ${pages.size} 个")
 
         // 3. 生成数据集
         push(Stage.DATASET, 45f, "生成训练语料…")
-        val dataset = UrlCrawler.buildDataset(pages, chunkChars)
+        val dataset = UrlCrawler.buildDataset(pages, options.chunkChars, options.chunksPerPage)
         if (dataset.length < 200) error("训练语料太少（${dataset.length} 字符）")
         val dsDir = File(App.ctx.filesDir, "datasets").apply { mkdirs() }
         val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
@@ -157,28 +189,28 @@ object TrainManager {
 
         // 4. 训练
         val outFile = File(ModelStore.dir(), "trained-$ts.gguf")
-        val threads = ServerManager.defaultThreads()
+        val threads = options.threadCount()
         val args = listOf(
             "-m", trainBase.absolutePath,
             "-f", dsFile.absolutePath,
             "-o", outFile.absolutePath,
-            "-c", ctxSize.toString(),
-            "-b", ctxSize.toString(),
-            "-ub", ctxSize.toString(),
+            "-c", options.ctxSize.toString(),
+            "-b", options.ctxSize.toString(),
+            "-ub", options.ctxSize.toString(),
             "-t", threads.toString(),
-            "--epochs", epochs.toString(),
-            "-opt", "sgd",
-            "-lr", "1e-4",
+            "--epochs", options.epochs.toString(),
+            "-opt", options.optimizer,
+            "-lr", options.learningRate,
             "-val-split", "0.0",
-            "--seed", "42",
+            "--seed", options.seed.toString(),
         )
-        log("开始训练：ctx=$ctxSize epochs=$epochs threads=$threads")
+        log("开始训练：${options.summary()}")
 
         val started = System.currentTimeMillis()
         var epochDone = 0
         var frac = 0f
         val dataRe = Regex("""data=(\d+)/(\d+)""")
-        val lossRe = Regex("""loss=([\d.]+)""")
+        val lossRe = Regex("""loss=([\d.eE+-]+)""")
 
         val code = runToEnd(
             trainer,
@@ -194,13 +226,13 @@ object TrainManager {
                 val f = if (max > 0) (cur / max).coerceIn(0f, 1f) else 0f
                 if (f + 0.02f < frac) epochDone++          // 进度回卷 = 新的一轮
                 frac = f
-                val done = (epochDone + f) / epochs
+                val done = (epochDone + f) / options.epochs.coerceAtLeast(1)
                 val lossMatch = lossRe.find(line)
-                val loss = lossMatch?.groupValues?.get(1)?.toDoubleOrNull()
+                val loss = lossMatch?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it.isFinite() }
                 _state.value = _state.value.copy(
                     stage = Stage.TRAINING,
                     progress = 49f + 50f * done.coerceIn(0f, 1f),
-                    message = "训练中：epoch ${epochDone + 1}/$epochs",
+                    message = "训练中：epoch ${epochDone + 1}/${options.epochs}",
                     loss = loss ?: _state.value.loss,
                 )
             }
@@ -241,4 +273,46 @@ object TrainManager {
         val next = _state.value.log + line + "\n"
         _state.value = _state.value.copy(log = if (next.length > 12_000) next.takeLast(12_000) else next)
     }
+
+    // ---------------- 接口（/v1/train） ----------------
+
+    /** 训练状态的 JSON：与桌面端字段一致，远程客户端只认这一份 */
+    fun statusJson(): JSONObject {
+        val s = _state.value
+        return JSONObject()
+            .put("object", "train.status")
+            .put("stage", s.stage.name.lowercase())
+            .put("busy", s.busy)
+            .put("progress", s.progress.roundToInt())
+            .put("message", s.message)
+            .put("loss", s.loss ?: JSONObject.NULL)
+            .put("pages", s.pages)
+            .put("chars", s.chars)
+            .put("output", s.output ?: JSONObject.NULL)
+            .put("options", optionsJson(s.options))
+            .put("log", s.log)
+    }
+
+    fun optionsJson(o: TrainOptions): JSONObject = JSONObject()
+        .put("epochs", o.epochs)
+        .put("ctx", o.ctxSize)
+        .put("lr", o.learningRate)
+        .put("optimizer", o.optimizer)
+        .put("seed", o.seed)
+        .put("threads", o.threads)
+        .put("chunk_chars", o.chunkChars)
+        .put("chunks_per_page", o.chunksPerPage)
+        .put("thread_count", o.threadCount())
+
+    /** 请求体里的参数覆盖到默认值上；没写的字段保持默认 */
+    fun parseOptions(body: JSONObject, base: TrainOptions = TrainParams.options()): TrainOptions = base.copy(
+        epochs = body.optInt("epochs", base.epochs),
+        ctxSize = body.optInt("ctx", body.optInt("ctx_size", base.ctxSize)),
+        learningRate = body.optString("lr", body.optString("learning_rate", base.learningRate)),
+        optimizer = body.optString("optimizer", base.optimizer),
+        seed = body.optInt("seed", base.seed),
+        threads = body.optInt("threads", base.threads),
+        chunkChars = body.optInt("chunk_chars", base.chunkChars),
+        chunksPerPage = body.optInt("chunks_per_page", base.chunksPerPage),
+    ).clamped()
 }

@@ -85,12 +85,17 @@ object UrlCrawler {
      * 文本模型做增量训练，这里用“问题/回答”包装每个块，
      * 既保留原文知识，又让模型学到“被问到该主题时应复述这些内容”。
      */
-    fun buildDataset(pages: List<Page>, chunkChars: Int): String {
+    fun buildDataset(pages: List<Page>, chunkChars: Int, chunksPerPage: Int = 20): String {
         val sb = StringBuilder()
+        val seen = HashSet<String>()
         for (p in pages) {
+            val title = p.title.ifBlank { "文档" }.take(60)
             val chunks = chunk(p.text, chunkChars)
+                .take(chunksPerPage.coerceAtLeast(1))
             chunks.forEachIndexed { i, c ->
-                sb.append("问：《").append(p.title.take(60)).append("》相关内容（第")
+                // 同一段内容跨来源只保留一次：链接与本地文件常常有重复正文
+                if (c.length < 40 || !seen.add(c.take(80))) return@forEachIndexed
+                sb.append("问：《").append(title).append("》相关内容（第")
                     .append(i + 1).append("段）是什么？\n")
                 sb.append("答：").append(c).append("\n\n")
             }

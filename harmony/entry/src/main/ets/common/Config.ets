@@ -26,6 +26,12 @@ export class Config {
   static thinking: boolean = true;
   /** 思考时联网补充资料：由服务端网关搜完再注入上下文 */
   static webSearch: boolean = false;
+  /** 检索方式：pre = 先搜一次，think = 边想边搜（多轮） */
+  static searchMode: string = 'pre';
+  /** think 模式最多几轮检索 */
+  static searchRounds: number = 2;
+  /** 每次检索取几条结果 */
+  static searchResults: number = 3;
 
   /** 切换连接方式时该填的地址 */
   static preset(mode: string): string {
@@ -52,7 +58,7 @@ export class Config {
     let s: string = `T=${Config.temperature} · max=${Config.maxTokens} · top_p=${Config.topP} · top_k=${Config.topK}`;
     s += Config.thinking ? ' · 思考' : ' · 直答';
     if (Config.webSearch) {
-      s += ' · 联网补充';
+      s += Config.searchMode === 'think' ? ` · 边想边搜×${Config.searchRounds}` : ' · 联网补充';
     }
     return s;
   }

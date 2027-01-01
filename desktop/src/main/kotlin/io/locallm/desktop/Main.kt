@@ -235,7 +235,7 @@ fun main() = application {
             var turns = listOf(Turn("system", SYSTEM_PROMPT)) + history + Turn("user", text)
             // 网关在跑就交给网关搜（web_search 参数），直连实例时才在本地注入
             if (ChatParams.webSearch && !DesktopGateway.running) {
-                val ctx = WebSearch.context(text)
+                val ctx = WebSearch.context(text, ChatParams.searchResults)
                 if (ctx.isNotBlank()) turns = listOf(Turn("system", ctx)) + turns
             }
             Engine.apiKey = MultiServer.apiKey
@@ -254,6 +254,9 @@ fun main() = application {
                 seed = ChatParams.seed,
                 thinking = ChatParams.thinking,
                 webSearch = ChatParams.webSearch,
+                searchMode = ChatParams.searchMode,
+                searchRounds = ChatParams.searchRounds,
+                searchResults = ChatParams.searchResults,
                 onReasoning = { r ->
                     rb.append(r)
                     ui { updateLast(tb.toString(), rb.toString()) }
@@ -855,8 +858,8 @@ private fun ColumnScope.ChatSettingsPane() {
                 Column(Modifier.weight(1f)) {
                     Text("思考时搜索网络资料补充", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "请求带 web_search=true，网关先搜一次再把结果注入上下文，模型带着资料思考。" +
-                            "搜索由本机完成，不经过第三方模型；没网时自动跳过。",
+                        "请求带 web_search=true，网关先补资料再让模型作答。" +
+                            "「先搜一次」用问句搜一轮；「边想边搜」让模型自己出检索词，最多搜几轮。",
                         style = MaterialTheme.typography.bodySmall,
                         color = Dim,
                     )
@@ -869,6 +872,57 @@ private fun ColumnScope.ChatSettingsPane() {
                         WebSearch.enabled = it
                     },
                 )
+            }
+            if (ChatParams.webSearch) {
+                Row(
+                    Modifier.padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("pre" to "先搜一次", "think" to "边想边搜").forEach { (value, label) ->
+                        val on = ChatParams.searchMode == value
+                        Surface(
+                            color = if (on) MintSoft else Card,
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, if (on) Mint else Line),
+                            modifier = Modifier.clickable {
+                                ChatParams.searchMode = value
+                                ChatParams.save()
+                            },
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 11.sp,
+                                color = if (on) Mint else Dim,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ParamField(
+                        "web_search_rounds",
+                        "边想边搜最多几轮（1~5）",
+                        ChatParams.searchRounds.toString(),
+                        resetToken,
+                        Modifier.weight(1f),
+                    ) { v ->
+                        v.toIntOrNull()?.takeIf { it in 1..5 }?.let {
+                            ChatParams.searchRounds = it; ChatParams.save()
+                        }
+                    }
+                    ParamField(
+                        "web_search_results",
+                        "每次取几条资料（1~8）",
+                        ChatParams.searchResults.toString(),
+                        resetToken,
+                        Modifier.weight(1f),
+                    ) { v ->
+                        v.toIntOrNull()?.takeIf { it in 1..8 }?.let {
+                            ChatParams.searchResults = it; ChatParams.save()
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

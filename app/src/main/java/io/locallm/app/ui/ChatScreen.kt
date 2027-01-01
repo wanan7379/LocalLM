@@ -451,6 +451,9 @@ private fun ChatSettings(onBack: () -> Unit) {
     var seedText by remember(reset) { mutableStateOf(ChatParams.seed().toString()) }
     var thinking by remember(reset) { mutableStateOf(ChatParams.thinking()) }
     var search by remember(reset) { mutableStateOf(ChatParams.webSearch()) }
+    var mode by remember(reset) { mutableStateOf(ChatParams.searchMode()) }
+    var roundsText by remember(reset) { mutableStateOf(ChatParams.searchRounds().toString()) }
+    var resultsText by remember(reset) { mutableStateOf(ChatParams.searchResults().toString()) }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -532,7 +535,7 @@ private fun ChatSettings(onBack: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("思考时搜索网络资料补充", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "请求带 web_search=true，网关先搜一次再把结果注入上下文，模型带着资料思考；没网自动跳过",
+                            "请求带 web_search=true，网关先补资料再让模型作答；「边想边搜」由模型自己出检索词，可分多轮",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -544,6 +547,29 @@ private fun ChatSettings(onBack: () -> Unit) {
                             ChatParams.setWebSearch(it)
                         },
                     )
+                }
+                if (search) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("pre" to "先搜一次", "think" to "边想边搜").forEach { (value, label) ->
+                            FilterChip(
+                                selected = mode == value,
+                                onClick = {
+                                    mode = value
+                                    ChatParams.setSearchMode(value)
+                                },
+                                label = { Text(label, style = MaterialTheme.typography.bodySmall) },
+                            )
+                        }
+                    }
+                    ParamField("web_search_rounds", "边想边搜最多几轮（1~5）", roundsText) { v ->
+                        roundsText = v
+                        v.toIntOrNull()?.takeIf { it in 1..5 }?.let { ChatParams.setSearchRounds(it) }
+                    }
+                    ParamField("web_search_results", "每次取几条资料（1~8）", resultsText) { v ->
+                        resultsText = v
+                        v.toIntOrNull()?.takeIf { it in 1..8 }?.let { ChatParams.setSearchResults(it) }
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))

@@ -51,6 +51,21 @@ object ChatParams {
 
     fun setWebSearch(v: Boolean) = p().edit().putBoolean("web_search", v).apply()
 
+    /** 检索方式：pre=先搜一次再答，think=边想边搜（多轮） */
+    fun searchMode(): String = if (p().getString("web_search_mode", "pre") == "think") "think" else "pre"
+
+    fun setSearchMode(v: String) = p().edit().putString("web_search_mode", v).apply()
+
+    /** think 模式最多几轮检索 */
+    fun searchRounds(): Int = p().getInt("web_search_rounds", 2).coerceIn(1, 5)
+
+    fun setSearchRounds(v: Int) = p().edit().putInt("web_search_rounds", v.coerceIn(1, 5)).apply()
+
+    /** 每次检索取几条结果 */
+    fun searchResults(): Int = p().getInt("web_search_results", 3).coerceIn(1, 8)
+
+    fun setSearchResults(v: Int) = p().edit().putInt("web_search_results", v.coerceIn(1, 8)).apply()
+
     fun reset() {
         p().edit()
             .putFloat("temperature", 0.7f)
@@ -62,6 +77,9 @@ object ChatParams {
             .putInt("seed", -1)
             .putBoolean("thinking", true)
             .putBoolean("web_search", false)
+            .putString("web_search_mode", "pre")
+            .putInt("web_search_rounds", 2)
+            .putInt("web_search_results", 3)
             .apply()
     }
 
@@ -72,6 +90,6 @@ object ChatParams {
         append(" · top_p=").append(topP())
         append(" · top_k=").append(topK())
         append(if (thinking()) " · 思考" else " · 直答")
-        if (webSearch()) append(" · 联网补充")
+        if (webSearch()) append(if (searchMode() == "think") " · 边想边搜×${searchRounds()}" else " · 联网补充")
     }
 }

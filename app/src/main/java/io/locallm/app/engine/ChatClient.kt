@@ -52,6 +52,9 @@ object ChatClient {
         stop: List<String> = emptyList(),
         thinking: Boolean = true,
         webSearch: Boolean = false,
+        searchMode: String = "pre",
+        searchRounds: Int = 2,
+        searchResults: Int = 3,
         onReasoning: (String) -> Unit,
         onText: (String) -> Unit,
     ): String {
@@ -108,7 +111,14 @@ object ChatClient {
             .put("chat_template_kwargs", JSONObject().put("enable_thinking", thinking))
             .put("reasoning_format", if (thinking) "deepseek" else "none")
             // 思考时联网补充：网关收到 web_search=true 会先搜索再把结果注入 system 上下文
-            .apply { if (webSearch) put("web_search", true) }
+            .apply {
+                if (webSearch) {
+                    put("web_search", true)
+                    put("web_search_mode", searchMode)
+                    put("web_search_rounds", searchRounds)
+                    put("web_search_results", searchResults)
+                }
+            }
             .toString()
 
         val req = Request.Builder()

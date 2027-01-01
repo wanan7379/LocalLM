@@ -24,6 +24,12 @@ object ChatParams {
     var thinking by mutableStateOf(true)
     /** 思考时联网补充资料：请求带 web_search=true，由网关先搜再注入上下文 */
     var webSearch by mutableStateOf(false)
+    /** 检索方式：pre=先搜一次再答，think=边想边搜（多轮） */
+    var searchMode by mutableStateOf("pre")
+    /** think 模式最多几轮检索 */
+    var searchRounds by mutableStateOf(2)
+    /** 每次检索取几条结果 */
+    var searchResults by mutableStateOf(3)
 
     private val file: File get() = File(Engine.root, "chat-params.json")
 
@@ -40,6 +46,9 @@ object ChatParams {
             seed = o.optInt("seed", seed)
             thinking = o.optBoolean("thinking", thinking)
             webSearch = o.optBoolean("web_search", webSearch)
+            searchMode = if (o.optString("web_search_mode") == "think") "think" else "pre"
+            searchRounds = o.optInt("web_search_rounds", searchRounds).coerceIn(1, 5)
+            searchResults = o.optInt("web_search_results", searchResults).coerceIn(1, 8)
         }.onFailure { Engine.appLog("E", "读取对话参数失败：${it.message}") }
     }
 
@@ -54,6 +63,9 @@ object ChatParams {
             .put("seed", seed)
             .put("thinking", thinking)
             .put("web_search", webSearch)
+            .put("web_search_mode", searchMode)
+            .put("web_search_rounds", searchRounds)
+            .put("web_search_results", searchResults)
         runCatching { file.writeText(o.toString()) }
     }
 
@@ -67,6 +79,9 @@ object ChatParams {
         seed = -1
         thinking = true
         webSearch = false
+        searchMode = "pre"
+        searchRounds = 2
+        searchResults = 3
         save()
     }
 
@@ -77,6 +92,6 @@ object ChatParams {
         append(" · top_p=").append(topP)
         append(" · top_k=").append(topK)
         append(if (thinking) " · 思考" else " · 直答")
-        if (webSearch) append(" · 联网补充")
+        if (webSearch) append(if (searchMode == "think") " · 边想边搜×$searchRounds" else " · 联网补充")
     }
 }

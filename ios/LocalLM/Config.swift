@@ -73,6 +73,24 @@ enum Config {
         set { UserDefaults.standard.set(newValue, forKey: "locallm.thinking") }
     }
 
+    /// 检索方式：pre=先搜一次，think=边想边搜
+    static var searchMode: String {
+        get { UserDefaults.standard.string(forKey: "locallm.searchMode") ?? "pre" }
+        set { UserDefaults.standard.set(newValue, forKey: "locallm.searchMode") }
+    }
+
+    /// think 模式最多几轮检索
+    static var searchRounds: Int {
+        get { UserDefaults.standard.object(forKey: "locallm.searchRounds") as? Int ?? 2 }
+        set { UserDefaults.standard.set(newValue, forKey: "locallm.searchRounds") }
+    }
+
+    /// 每次检索取几条结果
+    static var searchResults: Int {
+        get { UserDefaults.standard.object(forKey: "locallm.searchResults") as? Int ?? 3 }
+        set { UserDefaults.standard.set(newValue, forKey: "locallm.searchResults") }
+    }
+
     static var temperature: Double {
         get { UserDefaults.standard.object(forKey: "locallm.temperature") as? Double ?? 0.7 }
         set { UserDefaults.standard.set(newValue, forKey: "locallm.temperature") }
@@ -111,7 +129,8 @@ enum Config {
     static func options() -> ChatOptions {
         ChatOptions(temperature: temperature, maxTokens: maxTokens, topP: topP, topK: topK,
                     minP: minP, repeatPenalty: repeatPenalty, seed: seed,
-                    thinking: thinking, webSearch: webSearch)
+                    thinking: thinking, webSearch: webSearch,
+                    searchMode: searchMode, searchRounds: searchRounds, searchResults: searchResults)
     }
 
     static func apply(_ o: ChatOptions) {
@@ -124,5 +143,8 @@ enum Config {
         seed = o.seed
         thinking = o.thinking
         webSearch = o.webSearch
+        searchMode = o.searchMode
+        searchRounds = o.searchRounds
+        searchResults = o.searchResults
     }
 }

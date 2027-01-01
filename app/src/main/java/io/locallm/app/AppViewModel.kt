@@ -574,6 +574,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         seed = ChatParams.seed(),
                         thinking = ChatParams.thinking(),
                         webSearch = ChatParams.webSearch(),
+                        searchMode = ChatParams.searchMode(),
+                        searchRounds = ChatParams.searchRounds(),
+                        searchResults = ChatParams.searchResults(),
                         onReasoning = { r ->
                             reasonBuf.append(r)
                             updateLast(textBuf.toString(), reasonBuf.toString())

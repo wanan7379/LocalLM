@@ -52,6 +52,12 @@ struct ChatOptions {
     var thinking: Bool = true
     /// 思考时联网补充：由服务端网关先搜资料再注入上下文
     var webSearch: Bool = false
+    /// 检索方式：pre=先搜一次，think=边想边搜（多轮）
+    var searchMode: String = "pre"
+    /// think 模式最多几轮检索
+    var searchRounds: Int = 2
+    /// 每次检索取几条结果
+    var searchResults: Int = 3
 }
 
 /// 网关链路日志的一行：谁、什么时候、用什么模型、状态码与耗时
@@ -134,6 +140,9 @@ struct ChatApi {
             "chat_template_kwargs": ["enable_thinking": options.thinking],
             "reasoning_format": options.thinking ? "deepseek" : "none",
             "web_search": options.webSearch,
+            "web_search_mode": options.searchMode,
+            "web_search_rounds": options.searchRounds,
+            "web_search_results": options.searchResults,
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let (data, resp) = try await URLSession.shared.data(for: req)

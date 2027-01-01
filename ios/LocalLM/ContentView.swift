@@ -320,7 +320,18 @@ private struct SettingsView: View {
                 Section("思考与联网") {
                     Toggle("思考链路（先想再答）", isOn: $options.thinking)
                     Toggle("思考时搜索网络资料补充", isOn: $options.webSearch)
-                    Text("联网由服务端网关执行 DuckDuckGo 搜索，再把结果注入上下文；没网时自动跳过，不经过第三方模型。")
+                    if options.webSearch {
+                        Picker("检索方式", selection: $options.searchMode) {
+                            Text("先搜一次").tag("pre")
+                            Text("边想边搜").tag("think")
+                        }
+                        .pickerStyle(.segmented)
+                        Stepper("web_search_rounds · \(options.searchRounds)",
+                                value: $options.searchRounds, in: 1...5, step: 1)
+                        Stepper("web_search_results · \(options.searchResults)",
+                                value: $options.searchResults, in: 1...8, step: 1)
+                    }
+                    Text("联网由服务端网关执行 DuckDuckGo 搜索，再把结果注入上下文；「边想边搜」由模型自己出检索词，最多搜几轮，没网时自动跳过。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("链路日志") {

@@ -19,6 +19,9 @@ struct Index {
   @State model: string = Config.model;
   @State status: string = '未连接';
   @State webSearch: boolean = Config.webSearch;
+  @State searchMode: string = Config.searchMode;
+  @State searchRounds: string = `${Config.searchRounds}`;
+  @State searchResults: string = `${Config.searchResults}`;
   @State thinking: boolean = Config.thinking;
   /** 服务端返回的基座模型（已过滤 mmproj 与 .bin） */
   @State models: string[] = [];
@@ -56,6 +59,9 @@ struct Index {
     o.seed = Math.round(this.num(this.seed, Config.seed));
     o.thinking = this.thinking;
     o.webSearch = this.webSearch;
+    o.searchMode = this.searchMode;
+    o.searchRounds = Math.round(this.num(this.searchRounds, Config.searchRounds));
+    o.searchResults = Math.round(this.num(this.searchResults, Config.searchResults));
     return o;
   }
 
@@ -71,6 +77,9 @@ struct Index {
     Config.seed = o.seed;
     Config.thinking = o.thinking;
     Config.webSearch = o.webSearch;
+    Config.searchMode = o.searchMode;
+    Config.searchRounds = o.searchRounds;
+    Config.searchResults = o.searchResults;
   }
 
   async connect(): Promise<void> {
@@ -196,8 +205,25 @@ struct Index {
       this.repeatPenalty = v;
     } else if (field === 'seed') {
       this.seed = v;
+    } else if (field === 'web_search_rounds') {
+      this.searchRounds = v;
+    } else if (field === 'web_search_results') {
+      this.searchResults = v;
     }
     this.persist();
+  }
+
+  @Builder
+  searchModeButton(label: string, value: string) {
+    Button(label)
+      .height(30)
+      .fontSize(11)
+      .backgroundColor(this.searchMode === value ? '#8AB4F8' : '#1B2027')
+      .fontColor(this.searchMode === value ? '#0F1318' : '#9AA4B2')
+      .onClick(() => {
+        this.searchMode = value;
+        Config.searchMode = value;
+      })
   }
 
   @Builder
@@ -326,6 +352,21 @@ struct Index {
         Blank()
       }
       .width('100%')
+
+      if (this.webSearch) {
+        Row({ space: 8 }) {
+          Text('检索方式')
+            .fontSize(12)
+            .fontColor('#9AA4B2')
+            .width(96)
+          this.searchModeButton('先搜一次', 'pre')
+          this.searchModeButton('边想边搜', 'think')
+          Blank()
+        }
+        .width('100%')
+        this.paramRow('web_search_rounds', this.searchRounds, 'web_search_rounds')
+        this.paramRow('web_search_results', this.searchResults, 'web_search_results')
+      }
 
       Text('链路日志（最近 20 条）')
         .fontSize(12)

@@ -36,6 +36,12 @@ export class ChatOptions {
   seed: number = -1;
   thinking: boolean = true;
   webSearch: boolean = false;
+  /** 检索方式：pre = 先搜一次，think = 边想边搜（多轮） */
+  searchMode: string = 'pre';
+  /** think 模式最多几轮检索 */
+  searchRounds: number = 2;
+  /** 每次检索取几条结果 */
+  searchResults: number = 3;
 }
 
 interface ApiError {
@@ -95,6 +101,9 @@ class ChatBody {
   chat_template_kwargs: ThinkingArgs = new ThinkingArgs(true);
   reasoning_format: string = 'deepseek';
   web_search: boolean = false;
+  web_search_mode: string = 'pre';
+  web_search_rounds: number = 2;
+  web_search_results: number = 3;
 }
 
 /** OpenAI 兼容接口的最小封装（/models、/chat/completions、/logs） */
@@ -205,6 +214,9 @@ export class ChatApi {
       payload.chat_template_kwargs = new ThinkingArgs(options.thinking);
       payload.reasoning_format = options.thinking ? 'deepseek' : 'none';
       payload.web_search = options.webSearch;
+      payload.web_search_mode = options.searchMode;
+      payload.web_search_rounds = options.searchRounds;
+      payload.web_search_results = options.searchResults;
       const res = await req.request(`${baseUrl}/chat/completions`, {
         method: http.RequestMethod.POST,
         header: ChatApi.headers(key),

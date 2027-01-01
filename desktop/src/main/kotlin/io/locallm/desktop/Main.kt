@@ -459,20 +459,26 @@ fun main() = application {
                                                         onLog = { say(it) },
                                                         onProgress = { pr -> ui { trainProgress = pr } },
                                                     )
-                                                    if (code != 0) {
-                                                        error("训练进程退出码 $code（日志：${Trainer.lastLog}）")
-                                                    }
-                                                    if (!out.exists() || out.length() == 0L) error("没有生成模型文件")
-                                                    val secs = (System.currentTimeMillis() - started) / 1000
-                                                    ui {
-                                                        trainProgress = trainProgress.copy(
-                                                            epoch = TrainParams.epochs,
-                                                            frac = 1f,
-                                                            percent = 100f,
-                                                        )
-                                                        trainLog += "\n训练完成：${out.name}" +
-                                                            "（${Engine.sizeLabel(out.length())}，用时 ${secs}s）\n" +
-                                                            "已加入模型列表，到「服务」页添加并启动即可"
+                                                    if (Trainer.cancelled) {
+                                                        ui { trainLog += "\n已停止（原基座未改动）" }
+                                                    } else {
+                                                        if (code != 0) {
+                                                            error("训练进程退出码 $code（日志：${Trainer.lastLog}）")
+                                                        }
+                                                        if (!out.exists() || out.length() == 0L) {
+                                                            error("没有生成模型文件")
+                                                        }
+                                                        val secs = (System.currentTimeMillis() - started) / 1000
+                                                        ui {
+                                                            trainProgress = trainProgress.copy(
+                                                                epoch = TrainParams.epochs,
+                                                                frac = 1f,
+                                                                percent = 100f,
+                                                            )
+                                                            trainLog += "\n训练完成：${out.name}" +
+                                                                "（${Engine.sizeLabel(out.length())}，用时 ${secs}s）\n" +
+                                                                "已加入模型列表，到「服务」页添加并启动即可"
+                                                        }
                                                     }
                                                 }.onFailure { e -> ui { trainLog += "\n失败：${e.message}" } }
                                                 ui {

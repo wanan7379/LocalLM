@@ -135,6 +135,9 @@ object Trainer {
     /** 训练进程是否在跑（界面据此禁用按钮） */
     var running by mutableStateOf(false)
 
+    /** 是不是用户点了「停止」，用来把退出码说清楚 */
+    var cancelled by mutableStateOf(false)
+
     /** 最近一次训练的日志文件 */
     var lastLog by mutableStateOf("")
 
@@ -207,6 +210,7 @@ object Trainer {
         lastLog = log.absolutePath
         var prev = TrainProgress()
         running = true
+        cancelled = false
         try {
             val p = ProcessBuilder(args).directory(Engine.root).redirectErrorStream(true).start()
             proc = p
@@ -267,6 +271,7 @@ object Trainer {
 
     /** 取消训练：直接杀掉子进程 */
     fun stop() {
+        cancelled = true
         runCatching { proc?.destroy() }
         proc = null
         running = false

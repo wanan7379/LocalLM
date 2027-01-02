@@ -1,0 +1,53 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+coverage/
+*.g.dart
+*.freezed.dart
+
+# 由 scripts/bootstrap-flutter.sh 生成的原生壳，不提交
+/android/
+/ios/
+/linux/
+/macos/
+/windows/
+/ohos/
+
+# IDE 与编辑器
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# 编译产物与安装包
+*.apk
+*.aab
+*.hap
+*.app
+*.ipa
+*.msix
+*.dmg
+*.pkg
+*.deb
+*.rpm
+*.exe
+dist/
+
+# 模型权重与测试样本
+models/
+samples/
+*.gguf
+*.onnx
+*.safetensors
+*.wav
+*.mp3
+*.flac
+*.m4a
+
+# 本地环境
+.env
+.env.local
+*.log

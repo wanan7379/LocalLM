@@ -19,8 +19,8 @@ class RingLogEntry {
 }
 
 /// 本地环形日志，容量与服务端 `/v1/logs` 一致（200 条）。
-/// 界面上的「链路日志」= 服务端记录 + 这里的本地请求记录，方便判断问题出在哪跳。
-class RingLog {
+/// 界面上的「链路日志」= 本地请求记录 + 服务端记录，方便判断问题出在哪跳。
+class RingLog extends ChangeNotifier {
   RingLog({this.capacity = AppConfig.logCapacity});
 
   final int capacity;
@@ -36,11 +36,17 @@ class RingLog {
     if (_entries.length > capacity) {
       _entries.removeRange(capacity, _entries.length);
     }
+    notifyListeners();
   }
 
-  void clear() => _entries.clear();
+  void clear() {
+    _entries.clear();
+    notifyListeners();
+  }
 }
 
 final Provider<RingLog> ringLogProvider = Provider<RingLog>((ref) {
-  return RingLog();
+  final RingLog log = RingLog();
+  ref.onDispose(log.dispose);
+  return log;
 });

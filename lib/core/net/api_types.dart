@@ -94,3 +94,40 @@ class ModelInfo {
   /// 列表里没有端口时（纯客户端连远端）显示 id 就够。
   String get portLabel => port == null ? '' : ':$port';
 }
+
+/// `GET /v1/logs` 的一条链路日志。
+@immutable
+class RequestLogEntry {
+  const RequestLogEntry({
+    required this.time,
+    required this.source,
+    required this.method,
+    required this.path,
+    required this.model,
+    required this.status,
+    required this.ms,
+  });
+
+  factory RequestLogEntry.fromJson(Map<String, dynamic> json) {
+    final int millis = json['time'] as int? ?? 0;
+    return RequestLogEntry(
+      time: DateTime.fromMillisecondsSinceEpoch(millis),
+      source: json['source'] as String? ?? '',
+      method: json['method'] as String? ?? '',
+      path: json['path'] as String? ?? '',
+      model: json['model'] as String? ?? '',
+      status: json['status'] as int? ?? 0,
+      ms: json['ms'] as int? ?? 0,
+    );
+  }
+
+  final DateTime time;
+  final String source;
+  final String method;
+  final String path;
+  final String model;
+  final int status;
+  final int ms;
+
+  bool get isError => status >= 400 || status == 0;
+}

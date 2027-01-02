@@ -16,9 +16,8 @@ Android、iOS、Windows、Linux、macOS 与 HarmonyOS NEXT，允许重新设计�
 | Flutter 分支 | `flutter`（孤儿分支，无共同祖先，从零开始） |
 | Flutter 分支版本号 | 独立编号，从 `1.0.0+1` 起步，不继承 `main` 的 0.x |
 
-> 需求里提到「对照 0.28.1 分支」。仓库远端与本地都不存在 `v0.28.1`（已用 `git ls-remote`
-> 全量核对 tag 与分支），实际最新版本是 **0.10.1**。故基线取本地 `main` 的最新提交，
-> 后续如出现真正的 0.28.1，以本节替换对照提交即可，其余章节结构不变。
+> 需求确认对照分支为 **0.10.1**，与仓库 `main` 的最新版本一致（tag `v0.10.1`）。
+> 后续 `main` 若继续演进，以本节替换「对照提交 / 对照版本号」即可，其余章节结构不变。
 
 为什么用孤儿分支：`main` 的 Android 壳是 Kotlin + Compose、桌面是 Compose Desktop、
 iOS 是 SwiftUI、鸿蒙是 ArkTS，四套代码没有可复用的部分；Flutter 版把这些全部换掉，

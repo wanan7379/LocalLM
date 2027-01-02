@@ -192,9 +192,9 @@ iOS 是 SwiftUI、鸿蒙是 ArkTS，四套代码没有可复用的部分；Flutt
 | 项 | 状态 |
 | --- | --- |
 | 静态检查 `flutter analyze` | ✅ Flutter 3.24.5 / Dart 3.5.4：No issues found |
-| 单元测试 `flutter test` | ✅ 18 项通过（SSE 边界、错误体映射、地址归一化、对话参数） |
+| 单元测试 `flutter test` | ✅ 41 项通过（SSE、content 拍平、思考拆分、会话格式、错误映射、参数、气泡渲染） |
 | 原生壳生成 | ✅ `platforms/` 下已提交五端壳；重新生成用 `scripts/bootstrap-flutter.sh [--force]` |
-| 桌面/Android 实机构建 | ⏳ 未出包（本轮明确不打包），需要时 `flutter build` |
+| 桌面/Android 实机构建 | ⏳ 未验证：本环境缺 `gtk+-3.0` 开发包，`flutter build linux` 停在 CMake；本轮不打包 |
 | 鸿蒙构建 | ⏳ 需 `flutter_ohos` + DevEco Studio，壳生成后写入 `platforms/ohos` |
 
 恢复开发时先跑 `scripts/sync-platforms.sh` 建链接，再 `flutter pub get && flutter analyze && flutter test`。

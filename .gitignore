@@ -36,9 +36,9 @@ coverage/
 *.exe
 dist/
 
-# 模型权重与测试样本
-models/
-samples/
+# 模型权重与测试样本（仅仓库根目录的本地下载目录）
+/models/
+/samples/
 *.gguf
 *.onnx
 *.safetensors

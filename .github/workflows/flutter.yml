@@ -34,8 +34,8 @@ jobs:
           channel: stable
           cache: true
 
-      # Flutter 只认根目录的 android/ ios/ ...，原生壳在 platforms/ 下
-      - name: 建平台链接
+      # Flutter 只认根目录的 android/ ios/ ...，原生壳在 platforms/ 下；必须复制而不是软链
+      - name: 同步原生壳
         run: bash scripts/sync-platforms.sh
 
       - name: 依赖
@@ -70,7 +70,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: 建平台链接
+      - name: 同步原生壳
         run: bash scripts/sync-platforms.sh
 
       - name: 依赖
@@ -105,7 +105,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: 建平台链接
+      - name: 同步原生壳
         run: bash scripts/sync-platforms.sh
 
       - name: 依赖

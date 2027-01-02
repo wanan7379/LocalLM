@@ -56,7 +56,7 @@
 | 参数 | [chat_params_store.dart](lib/core/storage/chat_params_store.dart) | 采样、思考、联网检索参数落盘 |
 | 日志 | [logs_page.dart](lib/features/logs/presentation/logs_page.dart) | 本机环形 200 条 + 服务端 `/v1/logs` 双 Tab |
 | 主题/外壳 | `lib/app/theme/`、`lib/app/router.dart`、`lib/app/widgets/` | 设计令牌、响应式导航、占位组件 |
-| 工程 | [bootstrap-flutter.sh](scripts/bootstrap-flutter.sh)、[sync-platforms.sh](scripts/sync-platforms.sh)、`platforms/` | 五端壳提交、根链接、脚本可重复执行 |
+| 工程 | [bootstrap-flutter.sh](scripts/bootstrap-flutter.sh)、[sync-platforms.sh](scripts/sync-platforms.sh)、`platforms/` | 五端壳提交、根目录复制（软链会让 Gradle 找不到工程根）、脚本可重复执行 |
 
 ## 5. 未完成
 
@@ -116,7 +116,7 @@
 | Markdown | `flutter_markdown` 已停维护，改用 API 兼容的 `flutter_markdown_plus` |
 | 会话文件 | 与 `main` 的 `ChatStore` 字段一致，可直读旧数据 |
 | 参数面板 | `seed` 暂不做输入框（保持随机）；图片/语音顺延到 P3 |
-| 原生壳 | 提交在 `platforms/`，根目录用链接（Windows 用 `mklink /J`） |
+| 原生壳 | 提交在 `platforms/`，根目录用**复制**同步（`--link` 仅供浏览；Gradle/Xcode 会解析真实路径，软链导致构建失败） |
 | 版本号 | Flutter 分支独立从 `1.0.0` 起，不跟随 `main` 的 0.x |
 
 ## 7. 校验方法

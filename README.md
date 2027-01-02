@@ -36,14 +36,18 @@ test/                  单元测试
 ```
 
 原生壳放在 `platforms/<os>`，随仓库提交。Flutter 工具只认根目录下的 `android/`、`ios/`、
-`linux/`、`macos/`、`windows/`、`ohos/`，所以构建前先建链接（脚本自动做，链接本身不进仓库）：
+`linux/`、`macos/`、`windows/`、`ohos/`，构建前用脚本「复制」过去：
 
 ```bash
-bash scripts/sync-platforms.sh      # Linux/macOS 建软链
-# Windows 在 cmd 里对每个平台执行：mklink /J android platforms\android
+bash scripts/sync-platforms.sh          # 复制（默认，构建用）
+bash scripts/sync-platforms.sh --link   # 软链（仅浏览时用，构建会失败）
 ```
 
-不提交：根目录的平台链接、`build/`、`platforms/**/ephemeral|.gradle|local.properties` 等壳内
+不用软链的原因：Gradle / Xcode 会把路径解析成真实路径，软链会让它们以为工程根在
+`platforms/`，从而找不到 `.dart_tool` 而构建失败（CI 上已踩过）。根目录复制出来的平台目录
+由 `.gitignore` 排除，改原生壳请改 `platforms/<os>` 再重新同步。
+
+不提交：根目录的平台副本、`build/`、`platforms/**/ephemeral|.gradle|local.properties` 等壳内
 构建产物、模型权重、录音样本、安装包。
 
 ## 文档

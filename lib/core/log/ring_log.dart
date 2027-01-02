@@ -41,6 +41,6 @@ class RingLog {
   void clear() => _entries.clear();
 }
 
-final Provider<RingLog> ringLogProvider = Provider<RingLog>((Ref ref) {
+final Provider<RingLog> ringLogProvider = Provider<RingLog>((ref) {
   return RingLog();
 });

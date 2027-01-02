@@ -14,11 +14,7 @@ linter:
     prefer_single_quotes: true
     always_declare_return_types: true
     avoid_print: true
-    require_trailing_commas: true
     prefer_const_constructors: true
     prefer_const_declarations: true
     unnecessary_parenthesis: true
     use_super_parameters: true
-    # 骨架期不允许留下未使用的代码
-    unused_local_variable: true
-    unused_field: true

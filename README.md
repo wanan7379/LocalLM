@@ -71,7 +71,17 @@ bash scripts/bootstrap-flutter.sh          # 只补缺失平台
 bash scripts/bootstrap-flutter.sh --force  # 覆盖重生成
 ```
 
-当前校验状态：Flutter 3.24.5 / Dart 3.5.4 下 `flutter analyze` 无问题、`flutter test` 18 项全通过。
+当前校验状态：Flutter 3.24.5 / Dart 3.5.4 下 `flutter analyze` 无问题、`flutter test` 41 项全通过。
+
+## 已经能做什么（P1 只读客户端）
+
+- **设置**：填服务地址与 API Key，保存即生效；「测试连接」显示模型数量或中文错误原因
+- **模型**：`/v1/models` 列表、能力标签（视觉 / 思考 / 可训练 / 仅推理 / 后端 / ctx）与详情
+- **对话**：流式增量渲染、思考折叠块、Markdown（代码块/表格）、停止生成、失败重试、多会话切换与删除、参数面板落盘
+- **链路日志**：本机请求记录 + 服务端 `GET /v1/logs` 双 Tab
+- **会话**：`sessions.json` 与 `main` 的 `ChatStore` 字段兼容
+
+未做：图片/语音输入（P3）、本地实例与网关（P2）、打包与鸿蒙壳。
 
 然后从 [开发执行计划](docs/开发执行计划.md) 第 1 节第一个未完成任务继续。
 

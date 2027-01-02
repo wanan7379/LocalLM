@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../app/theme/colors.dart';
 import '../../../app/theme/dimens.dart';
@@ -190,6 +191,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       models: _probeModels,
                     ),
                   ],
+                ],
+              ),
+            ),
+            const SizedBox(height: LocalLmSpace.xl),
+            _Section(
+              title: '诊断',
+              child: Column(
+                children: <Widget>[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.receipt_long_outlined),
+                    title: const Text('链路日志'),
+                    subtitle: const Text('本机请求记录 + 服务端 /v1/logs'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push('/logs'),
+                  ),
                 ],
               ),
             ),

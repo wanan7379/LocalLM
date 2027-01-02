@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/chat/presentation/chat_page.dart';
+import '../features/logs/presentation/logs_page.dart';
 import '../features/models/presentation/models_page.dart';
 import '../features/server/presentation/server_page.dart';
 import '../features/settings/presentation/settings_page.dart';
@@ -131,11 +132,16 @@ final GoRouter appRouter = GoRouter(
         ),
       ],
     ),
-    // 训练是二级页：从设置或服务页进入，不占导航位。
+    // 训练与日志是二级页：从设置或服务页进入，不占导航位。
     GoRoute(
       path: '/train',
       parentNavigatorKey: _rootNavigatorKey,
       builder: (BuildContext context, GoRouterState state) => const TrainPage(),
+    ),
+    GoRoute(
+      path: '/logs',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (BuildContext context, GoRouterState state) => const LogsPage(),
     ),
   ],
 );

@@ -26,14 +26,23 @@ lib/
   core/                跨功能基础设施：配置、网络、SSE、存储、日志、平台能力
     service/           实例管理与统一网关（P2 填充）
   features/            按功能分包：chat / models / server / settings / train
+platforms/             原生壳（提交）：android / ios / linux / macos / windows（鸿蒙待工具链）
 docs/                  全部文档（* -<skill名称>.md 为 skill 产物）
 skills/                研发流程 Skill 原文与索引
-scripts/               原生壳生成与打包脚本
+scripts/               原生壳生成、根链接与打包脚本
 test/                  单元测试
 ```
 
-不提交：`android/`、`ios/`、`linux/`、`macos/`、`windows/`、`ohos/`、`build/`、
-模型权重、录音样本、安装包。原生壳由脚本生成。
+原生壳放在 `platforms/<os>`，随仓库提交。Flutter 工具只认根目录下的 `android/`、`ios/`、
+`linux/`、`macos/`、`windows/`、`ohos/`，所以构建前先建链接（脚本自动做，链接本身不进仓库）：
+
+```bash
+bash scripts/sync-platforms.sh      # Linux/macOS 建软链
+# Windows 在 cmd 里对每个平台执行：mklink /J android platforms\android
+```
+
+不提交：根目录的平台链接、`build/`、`platforms/**/ephemeral|.gradle|local.properties` 等壳内
+构建产物、模型权重、录音样本、安装包。
 
 ## 文档
 
@@ -53,12 +62,16 @@ test/                  单元测试
 # 1. 若 worktree 不在了
 git worktree add /workspace/locallm-flutter flutter && cd /workspace/locallm-flutter
 
-# 2. 生成各端原生壳并检查（需要 Flutter 3.24+）
-bash scripts/bootstrap-flutter.sh
-
-# 3. 或手动
+# 2. 依赖、链接与检查（原生壳已在仓库，无需重新生成）
+bash scripts/sync-platforms.sh
 flutter pub get && flutter analyze && flutter test
+
+# 3. 需要重新生成/新增平台时
+bash scripts/bootstrap-flutter.sh          # 只补缺失平台
+bash scripts/bootstrap-flutter.sh --force  # 覆盖重生成
 ```
+
+当前校验状态：Flutter 3.24.5 / Dart 3.5.4 下 `flutter analyze` 无问题、`flutter test` 18 项全通过。
 
 然后从 [开发执行计划](docs/开发执行计划.md) 第 1 节第一个未完成任务继续。
 

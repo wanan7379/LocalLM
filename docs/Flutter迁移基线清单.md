@@ -176,20 +176,26 @@ iOS 是 SwiftUI、鸿蒙是 ArkTS，四套代码没有可复用的部分；Flutt
 
 ## 8. 仓库与提交约定
 
-- 目录：`lib/`（Dart 源码）、`docs/*.md`（文档）、`skills/<name>/SKILL.md`（技能）、
-  `scripts/`（构建与生成脚本）、`test/`（单测）。
-- 不提交：`build/`、`.dart_tool/`、`ohos/`、`android/`、`ios/`、`macos/`、`windows/`、`linux/`
-  这些由脚本生成的原生壳目录（脚本本身提交）、模型文件、录音样本、截图。
+- 目录：`lib/`（Dart 源码）、`platforms/<os>/`（原生壳，提交）、`docs/*.md`（文档）、
+  `skills/<name>/SKILL.md`（技能）、`scripts/`（构建与生成脚本）、`test/`（单测）。
+- 原生壳纳入版本管理：`platforms/android`、`platforms/ios`、`platforms/linux`、`platforms/macos`、
+  `platforms/windows`（鸿蒙壳待 `flutter_ohos` 工具链生成后补 `platforms/ohos`）。
+- 根目录的 `android/`、`ios/`、`linux/`、`macos/`、`windows/`、`ohos/` 是
+  `scripts/sync-platforms.sh` 建的链接（Windows 用目录联接），**不提交**。
+- 不提交：根目录平台链接、`build/`、`.dart_tool/`、`platforms/**/ephemeral|.gradle|local.properties|
+  xcuserdata|Pods|GeneratedPluginRegistrant.*` 等壳内构建产物、模型文件、录音样本、截图、安装包。
 - 提交粒度：一个可验证的改动一个提交，中文 `type(scope): 摘要`。
 - 文档先行：每完成一项先更新对应文档再提交。
 
-## 9. 校验状态（本轮）
+## 9. 校验状态
 
 | 项 | 状态 |
 | --- | --- |
-| 静态检查 `flutter analyze` | 待补：当前环境无 Flutter/Dart SDK，骨架按 Flutter 3.24+ API 手写 |
-| 单元测试 `flutter test` | 待补：同上 |
-| 原生壳生成 | 待补：`scripts/bootstrap-flutter.sh` 依赖 SDK |
-| 鸿蒙构建 | 待补：需 `flutter_ohos` + DevEco Studio |
+| 静态检查 `flutter analyze` | ✅ Flutter 3.24.5 / Dart 3.5.4：No issues found |
+| 单元测试 `flutter test` | ✅ 18 项通过（SSE 边界、错误体映射、地址归一化、对话参数） |
+| 原生壳生成 | ✅ `platforms/` 下已提交五端壳；重新生成用 `scripts/bootstrap-flutter.sh [--force]` |
+| 桌面/Android 实机构建 | ⏳ 未出包（本轮明确不打包），需要时 `flutter build` |
+| 鸿蒙构建 | ⏳ 需 `flutter_ohos` + DevEco Studio，壳生成后写入 `platforms/ohos` |
 
-恢复开发时先执行 `scripts/bootstrap-flutter.sh` 生成各端壳，再 `flutter analyze` 消除待补项。
+恢复开发时先跑 `scripts/sync-platforms.sh` 建链接，再 `flutter pub get && flutter analyze && flutter test`。
+

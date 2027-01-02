@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' show Curves;
+import 'package:flutter/material.dart' show Curve, Curves;
 
 /// 尺寸令牌。对应 `docs/UI规范-ui-ux-pro-max.md` 2.3 节，4pt 栅格。
 abstract final class LocalLmSpace {

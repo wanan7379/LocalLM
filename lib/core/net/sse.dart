@@ -71,7 +71,17 @@ class SseParser {
   }
 
   /// 上游没发空行就断流时，把残余数据作为最后一个事件吐出。
-  SseEvent? flush() => _flush();
+  SseEvent? flush() {
+    if (_buffer.isNotEmpty) {
+      String line = _buffer.toString();
+      _buffer.clear();
+      if (line.endsWith('\r')) {
+        line = line.substring(0, line.length - 1);
+      }
+      _handleLine(line);
+    }
+    return _flush();
+  }
 
   SseEvent? _handleLine(String line) {
     if (line.isEmpty) {

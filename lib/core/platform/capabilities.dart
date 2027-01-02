@@ -19,8 +19,7 @@ class PlatformCapabilities {
   /// 鸿蒙（ohos）在上游 Flutter 里 `operatingSystem` 报 `ohos`，走客户端档位。
   factory PlatformCapabilities.current() {
     final String os = Platform.operatingSystem;
-    final bool desktop =
-        os == 'windows' || os == 'linux' || os == 'macos';
+    final bool desktop = os == 'windows' || os == 'linux' || os == 'macos';
     final bool android = os == 'android';
     final bool ohos = os == 'ohos';
     final bool full = desktop || android;

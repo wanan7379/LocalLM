@@ -12,7 +12,8 @@ void main() {
       expect(body['max_tokens'], 768);
       expect(body['reasoning_format'], 'deepseek');
       expect(
-        (body['chat_template_kwargs'] as Map<String, dynamic>)['enable_thinking'],
+        (body['chat_template_kwargs']
+            as Map<String, dynamic>)['enable_thinking'],
         isTrue,
       );
       expect(body.containsKey('web_search'), isFalse);
@@ -23,7 +24,8 @@ void main() {
           const ChatParams(enableThinking: false).toJson();
       expect(body['reasoning_format'], 'none');
       expect(
-        (body['chat_template_kwargs'] as Map<String, dynamic>)['enable_thinking'],
+        (body['chat_template_kwargs']
+            as Map<String, dynamic>)['enable_thinking'],
         isFalse,
       );
     });

@@ -79,6 +79,7 @@ class ApiException implements Exception {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
+      case DioExceptionType.transformTimeout:
         return '连接超时，检查地址与网络';
       case DioExceptionType.connectionError:
         return '连不上服务，确认地址、端口与「允许局域网访问」开关';

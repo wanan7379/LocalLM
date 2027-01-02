@@ -13,9 +13,8 @@ abstract final class LocalLmTheme {
 
   static ThemeData _build(Brightness brightness) {
     final bool isDark = brightness == Brightness.dark;
-    final ColorScheme scheme = isDark
-        ? LocalLmColors.darkScheme()
-        : LocalLmColors.lightScheme();
+    final ColorScheme scheme =
+        isDark ? LocalLmColors.darkScheme() : LocalLmColors.lightScheme();
 
     final ThemeData base = ThemeData(
       useMaterial3: true,

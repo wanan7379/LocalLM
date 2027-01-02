@@ -19,7 +19,8 @@ void main() {
 
     test('误粘完整接口路径也能识别', () {
       expect(
-        LocalLmApi.normalizeBaseUrl('https://x.trycloudflare.com/v1/chat/completions'),
+        LocalLmApi.normalizeBaseUrl(
+            'https://x.trycloudflare.com/v1/chat/completions'),
         'https://x.trycloudflare.com',
       );
     });

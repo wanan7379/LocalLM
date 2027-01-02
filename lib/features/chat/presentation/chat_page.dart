@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../app/widgets/skeleton_notice.dart';
+import '../../../app/widgets/skeleton_notice.dart';
 
 /// 对话页。P1 落地：会话列表、流式渲染、思考折叠块、图片/语音输入。
 class ChatPage extends StatelessWidget {

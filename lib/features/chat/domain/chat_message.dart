@@ -9,25 +9,31 @@ class ChatMessage {
     required this.role,
     required this.content,
     this.reasoning = '',
+    this.images = const <String>[],
     this.isStreaming = false,
   });
 
   final ChatRole role;
   final String content;
 
-  /// `reasoning_content` 或正文里拆出来的 ` thinking…`。
+  /// `reasoning_content`（或正文里拆出来的 ` thinking…`）。
   final String reasoning;
+
+  /// 图片（base64 或本地路径）。P1 只做透传与展示占位。
+  final List<String> images;
   final bool isStreaming;
 
   ChatMessage copyWith({
     String? content,
     String? reasoning,
+    List<String>? images,
     bool? isStreaming,
   }) {
     return ChatMessage(
       role: role,
       content: content ?? this.content,
       reasoning: reasoning ?? this.reasoning,
+      images: images ?? this.images,
       isStreaming: isStreaming ?? this.isStreaming,
     );
   }

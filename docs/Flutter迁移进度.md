@@ -14,6 +14,7 @@
 | 版本号 | `1.0.0+1`（独立编号，不继承 0.x） |
 | 工具链 | Flutter 3.24.5 / Dart 3.5.4（本地 `.toolchain`，不进仓库） |
 | 代码量 | `lib/` 4323 行、`test/` 522 行 |
+| CI | `.github/workflows/flutter.yml`（格式 + analyze + test + Linux/Android 构建） |
 | 静态检查 | `flutter analyze` → No issues found |
 | 单元测试 | `flutter test` → 41 项全通过 |
 | 出包 | 未出包（按计划 P4 才做） |
@@ -89,7 +90,7 @@
 
 | 缺口 | 影响 |
 | --- | --- |
-| 无 CI（`.github/workflows`） | `analyze`/`test` 靠手动，回归无闸门 |
+| ~~无 CI~~ | ✅ 已补：`flutter` 分支 push/PR 触发，跑格式、analyze、41 项测试，并构建 Linux 与 Android 调试产物；Gitee 侧未配流水线 |
 | 无 `integration_test/` | 流式对话只能手测 |
 | 无 `.metadata` | `flutter create` 迁移标记缺失（不影响构建） |
 | 依赖版本偏旧 | 42 个包有新版；`pubspec.yaml` 区间按 3.24 锁定 |

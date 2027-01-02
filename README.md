@@ -1,5 +1,7 @@
 # LocalLM · Flutter 分支
 
+[![Flutter CI](https://github.com/wanan7379/LocalLM/actions/workflows/flutter.yml/badge.svg?branch=flutter)](https://github.com/wanan7379/LocalLM/actions/workflows/flutter.yml)
+
 这是 LocalLM 的 **Flutter 分支（`flutter`）**，未来主力分支。一套 Dart 代码覆盖
 Android、iOS、Windows、Linux、macOS 与 HarmonyOS NEXT；鸿蒙允许落后新特性。
 

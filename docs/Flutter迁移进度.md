@@ -14,7 +14,7 @@
 | 版本号 | `1.0.0+1`（独立编号，不继承 0.x） |
 | 工具链 | Flutter 3.24.5 / Dart 3.5.4（本地 `.toolchain`，不进仓库） |
 | 代码量 | `lib/` 4323 行、`test/` 522 行 |
-| CI | `.github/workflows/flutter.yml`（格式 + analyze + test + Linux/Android 构建） |
+| CI | `.github/workflows/flutter.yml` 全绿：格式 + analyze + test，Linux 与 Android 调试构建 |
 | 静态检查 | `flutter analyze` → No issues found |
 | 单元测试 | `flutter test` → 41 项全通过 |
 | 出包 | 未出包（按计划 P4 才做） |
@@ -102,8 +102,8 @@
 | 项 | 现状 |
 | --- | --- |
 | 真实网关联调 | **没做过**。流式解析、错误体、思考块都只有单测覆盖 |
-| 桌面运行 | 本环境缺 `libgtk-3-dev`，`flutter build linux` 停在 CMake |
-| Android 真机 | 未安装运行过 |
+| 桌面运行 | Linux 构建已在 CI 通过并产出 bundle；本机缺 `libgtk-3-dev`，未做 GUI 运行 |
+| Android 真机 | CI 已产出 debug APK；尚未在真机安装运行 |
 | iOS / macOS | 未在 Xcode 打开过 |
 | 字体缩放 / 无障碍 | 规范写了，未实测 |
 | 长会话性能 | 未压测（当前每条消息整表重建） |

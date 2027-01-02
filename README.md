@@ -48,6 +48,7 @@ bash scripts/sync-platforms.sh      # Linux/macOS 建软链
 
 | 文档 | 内容 |
 | --- | --- |
+| [Flutter迁移进度](docs/Flutter迁移进度.md) | **当前做到哪、还差什么、怎么验证** |
 | [Flutter迁移基线清单](docs/Flutter迁移基线清单.md) | 对照 0.10.1 的能力盘点、六端矩阵、鸿蒙分级、模块映射、阶段计划 |
 | [需求规格-PRD](docs/需求规格-PRD.md) | 用户故事与验收标准 |
 | [开发执行计划](docs/开发执行计划.md) | 任务顺序、完成契约、暂停与恢复 |
